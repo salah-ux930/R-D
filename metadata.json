@@ -1,0 +1,6 @@
+{
+  "name": "منصة إدارة المبيعات والهندسة — Sales & Engineering Ops",
+  "description": "نظام متكامل لإدارة أوامر البيع وعروض الأسعار وإصداراتها والرسومات الهندسية ومحاضر الفحص وملفات العملاء والصلاحيات.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

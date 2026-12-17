@@ -1,0 +1,1799 @@
+import type { User } from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  addDaysISO,
+  CurrencyCode,
+  Customer,
+  CustomerPayment,
+  DrawingRevision,
+  DrawingStatus,
+  EngineeringDrawing,
+  FULL_ADMIN_PERMISSIONS,
+  InspectionReport,
+  InspectionResult,
+  InspectionRevision,
+  ChecklistItem,
+  LineItem,
+  PaymentMethod,
+  PermissionMatrix,
+  Project,
+  ProjectStatus,
+  Quotation,
+  QuotationRevision,
+  QuotationStatus,
+  ROLE_PRESETS,
+  SalesOrder,
+  SalesOrderRevision,
+  StageColor,
+  todayISO,
+  UserRole,
+  WorkflowStage,
+  Workspace,
+  WorkspaceAccess,
+  WorkspaceMember,
+} from '../types/erp';
+
+function makeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}_${Date.now().toString(36)}_${rand}`;
+}
+
+function clampStr(val: string | undefined | null, max: number): string {
+  return (val ?? '').trim().slice(0, max);
+}
+
+function sanitizeCode(val: string, fallback: string): string {
+  const cleaned = val.trim().replace(/[^A-Za-z0-9_-]/g, '-');
+  return (cleaned || fallback).slice(0, 40);
+}
+
+function actorInfo(user: User) {
+  const email = clampStr(user.email || 'user@company.local', 160);
+  const name = clampStr(user.displayName || email.split('@')[0] || 'مستخدم', 120);
+  return { uid: user.uid, name, email };
+}
+
+function sanitizeLineItems(items: LineItem[]): LineItem[] {
+  const valid = items
+    .filter((it) => clampStr(it.description, 240).length > 0 && Number(it.quantity) > 0)
+    .slice(0, 100)
+    .map((it, idx) => {
+      const qty = Math.max(0.01, Number(it.quantity) || 1);
+      const price = Math.max(0, Number(it.unitPrice) || 0);
+      return {
+        id: sanitizeCode(it.id || `item_${idx + 1}`, `item_${idx + 1}`),
+        description: clampStr(it.description, 240),
+        unit: clampStr(it.unit || 'وحدة', 40) || 'وحدة',
+        quantity: qty,
+        unitPrice: price,
+        total: Number((qty * price).toFixed(2)),
+      };
+    });
+  if (valid.length === 0) {
+    throw new Error('يجب إضافة بند واحد على الأقل بوصف صحيح وكمية أكبر من صفر.');
+  }
+  return valid;
+}
+
+function sanitizeChecklistItems(items: ChecklistItem[]): ChecklistItem[] {
+  const valid = items
+    .filter((it) => clampStr(it.itemName, 240).length > 0)
+    .slice(0, 100)
+    .map((it, idx) => ({
+      id: clampStr(it.id || `chk_${idx + 1}`, 60) || `chk_${idx + 1}`,
+      itemName: clampStr(it.itemName, 240),
+      orderedQty: Math.max(0, Number(it.orderedQty) || 0),
+      inspectedQty: Math.max(0, Number(it.inspectedQty) || 0),
+      acceptedQty: Math.max(0, Number(it.acceptedQty) || 0),
+      rejectedQty: Math.max(0, Number(it.rejectedQty) || 0),
+      status: (it.status === 'passed' || it.status === 'failed' ? it.status : 'pending') as
+        | 'passed'
+        | 'failed'
+        | 'pending',
+      remarks: clampStr(it.remarks, 240),
+    }));
+  if (valid.length === 0) {
+    throw new Error('يجب إضافة بند فحص واحد على الأقل.');
+  }
+  return valid;
+}
+
+export const DEFAULT_STAGE_DEFINITIONS: {
+  id: string;
+  name: string;
+  order: number;
+  color: StageColor;
+  description: string;
+}[] = [
+  {
+    id: 'stage_quote_sent',
+    name: 'تم ارسال عرض السعر',
+    order: 1,
+    color: 'blue',
+    description: 'تم إرسال عرض السعر للعميل وبانتظار الرد والمراجعة',
+  },
+  {
+    id: 'stage_approved',
+    name: 'تم الموافقة',
+    order: 2,
+    color: 'indigo',
+    description: 'تمت موافقة العميل وتأكيد أمر البيع والكميات والأسعار',
+  },
+  {
+    id: 'stage_drawings_sent',
+    name: 'تم ارسال الرسومات',
+    order: 3,
+    color: 'amber',
+    description: 'تم إرسال الرسومات التنفيذية واللوحات الهندسية للمراجعة',
+  },
+  {
+    id: 'stage_drawings_approved',
+    name: 'تم اعتماد الرسومات',
+    order: 4,
+    color: 'emerald',
+    description: 'تم اعتماد الرسومات نهائياً من العميل أو الاستشاري',
+  },
+];
+
+// ============================================================================
+// Workspace Bootstrap & Access Claiming
+// ============================================================================
+export async function bootstrapWorkspaceForUser(user: User): Promise<{
+  workspace: Workspace;
+  member: WorkspaceMember;
+}> {
+  const actor = actorInfo(user);
+  const emailLower = actor.email.toLowerCase();
+
+  // 1. Check if user has an email-based invite in workspaceAccess
+  let matchedAccess: WorkspaceAccess | null = null;
+  try {
+    const accessQuery = query(
+      collection(db, 'workspaceAccess'),
+      where('emailLower', '==', emailLower),
+      limit(5)
+    );
+    const accessSnap = await getDocs(accessQuery);
+    if (!accessSnap.empty) {
+      const firstActive = accessSnap.docs.find((d) => d.data().active === true) || accessSnap.docs[0];
+      matchedAccess = { id: firstActive.id, ...(firstActive.data() as Omit<WorkspaceAccess, 'id'>) };
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'workspaceAccess');
+  }
+
+  // 2. If invited & active, claim/join that workspace
+  if (matchedAccess && matchedAccess.active) {
+    const wsId = matchedAccess.workspaceId;
+    const memberRef = doc(db, 'workspaces', wsId, 'members', user.uid);
+    try {
+      const existingMemberSnap = await getDoc(memberRef);
+      if (!existingMemberSnap.exists()) {
+        await setDoc(memberRef, {
+          workspaceId: wsId,
+          uid: user.uid,
+          email: actor.email,
+          emailLower,
+          displayName: matchedAccess.displayName || actor.name,
+          role: matchedAccess.role,
+          permissions: matchedAccess.permissions,
+          active: matchedAccess.active,
+          accessId: matchedAccess.id,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (!matchedAccess.claimedUid) {
+        await updateDoc(doc(db, 'workspaceAccess', matchedAccess.id), {
+          claimedUid: user.uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const userRef = doc(db, 'users', user.uid);
+      const userSnap = await getDoc(userRef);
+      if (!userSnap.exists()) {
+        await setDoc(userRef, {
+          uid: user.uid,
+          displayName: actor.name,
+          email: actor.email,
+          activeWorkspaceId: wsId,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(userRef, {
+          displayName: actor.name,
+          activeWorkspaceId: wsId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const wsSnap = await getDoc(doc(db, 'workspaces', wsId));
+      const finalMemberSnap = await getDoc(memberRef);
+      const wsData = wsSnap.data() as Omit<Workspace, 'id'>;
+      const mData = finalMemberSnap.data() as Omit<WorkspaceMember, 'id'>;
+      return {
+        workspace: { id: wsId, ...wsData },
+        member: { id: finalMemberSnap.id, ...mData },
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, `workspaces/${wsId}/members/${user.uid}`);
+    }
+  }
+
+  // 3. Otherwise check existing user profile or create personal company workspace
+  const defaultWsId = `ws_${user.uid}`;
+  const userRef = doc(db, 'users', user.uid);
+  let targetWsId = defaultWsId;
+
+  try {
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists()) {
+      targetWsId = (userSnap.data().activeWorkspaceId as string) || defaultWsId;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `users/${user.uid}`);
+  }
+
+  const wsRef = doc(db, 'workspaces', targetWsId);
+  let wsExists = false;
+  try {
+    const wsSnap = await getDoc(wsRef);
+    wsExists = wsSnap.exists();
+    if (!wsExists) {
+      targetWsId = defaultWsId;
+    }
+  } catch {
+    targetWsId = defaultWsId;
+  }
+
+  const finalWsRef = doc(db, 'workspaces', targetWsId);
+  try {
+    const checkWs = await getDoc(finalWsRef);
+    if (!checkWs.exists()) {
+      await setDoc(finalWsRef, {
+        ownerId: user.uid,
+        name: 'مساحة العمل الرئيسية',
+        companyName: 'إدارة المبيعات والهندسة',
+        defaultCurrency: 'EGP',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `workspaces/${targetWsId}`);
+  }
+
+  const memberRef = doc(db, 'workspaces', targetWsId, 'members', user.uid);
+  try {
+    const memSnap = await getDoc(memberRef);
+    if (!memSnap.exists()) {
+      await setDoc(memberRef, {
+        workspaceId: targetWsId,
+        uid: user.uid,
+        email: actor.email,
+        emailLower,
+        displayName: actor.name,
+        role: 'admin',
+        permissions: FULL_ADMIN_PERMISSIONS,
+        active: true,
+        accessId: '',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `workspaces/${targetWsId}/members/${user.uid}`);
+  }
+
+  // Ensure user profile exists
+  try {
+    const uSnap = await getDoc(userRef);
+    if (!uSnap.exists()) {
+      await setDoc(userRef, {
+        uid: user.uid,
+        displayName: actor.name,
+        email: actor.email,
+        activeWorkspaceId: targetWsId,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}`);
+  }
+
+  // Ensure default 4 workflow stages exist (committed sequentially AFTER workspace creation)
+  try {
+    const stagesRef = collection(db, 'workspaces', targetWsId, 'workflowStages');
+    const stagesSnap = await getDocs(query(stagesRef, where('workspaceId', '==', targetWsId), limit(10)));
+    if (stagesSnap.empty) {
+      const batch = writeBatch(db);
+      for (const st of DEFAULT_STAGE_DEFINITIONS) {
+        batch.set(doc(db, 'workspaces', targetWsId, 'workflowStages', st.id), {
+          workspaceId: targetWsId,
+          name: st.name,
+          order: st.order,
+          color: st.color,
+          isDefault: true,
+          description: st.description,
+          createdBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `workspaces/${targetWsId}/workflowStages`);
+  }
+
+  try {
+    const [wsFinal, memFinal] = await Promise.all([getDoc(finalWsRef), getDoc(memberRef)]);
+    return {
+      workspace: { id: wsFinal.id, ...(wsFinal.data() as Omit<Workspace, 'id'>) },
+      member: { id: memFinal.id, ...(memFinal.data() as Omit<WorkspaceMember, 'id'>) },
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `workspaces/${targetWsId}`);
+  }
+}
+
+// ============================================================================
+// Workflow Stages CRUD
+// ============================================================================
+export async function createWorkflowStage(
+  workspaceId: string,
+  user: User,
+  input: { name: string; order: number; color: StageColor; description?: string }
+): Promise<string> {
+  const id = makeId('stg');
+  const path = `workspaces/${workspaceId}/workflowStages/${id}`;
+  try {
+    await setDoc(doc(db, path), {
+      workspaceId,
+      name: clampStr(input.name, 80),
+      order: Number(input.order) || 10,
+      color: input.color,
+      isDefault: false,
+      description: clampStr(input.description, 240),
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateWorkflowStage(
+  workspaceId: string,
+  stageId: string,
+  input: { name: string; order: number; color: StageColor; description?: string }
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/workflowStages/${stageId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      name: clampStr(input.name, 80),
+      order: Number(input.order) || 1,
+      color: input.color,
+      description: clampStr(input.description, 240),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteWorkflowStage(workspaceId: string, stageId: string): Promise<void> {
+  const path = `workspaces/${workspaceId}/workflowStages/${stageId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// Users & Permissions (RBAC)
+// ============================================================================
+export async function inviteWorkspaceMember(
+  workspace: Workspace,
+  user: User,
+  input: {
+    email: string;
+    displayName: string;
+    role: UserRole;
+    permissions: PermissionMatrix;
+  }
+): Promise<void> {
+  const actor = actorInfo(user);
+  const emailLower = clampStr(input.email, 160).toLowerCase();
+  if (!emailLower.includes('@')) {
+    throw new Error('يرجى إدخال بريد إلكتروني صحيح.');
+  }
+  const accessId = makeId('acc');
+  const path = `workspaceAccess/${accessId}`;
+  try {
+    await setDoc(doc(db, path), {
+      workspaceId: workspace.id,
+      workspaceOwnerId: workspace.ownerId,
+      workspaceName: clampStr(workspace.name, 120),
+      emailLower,
+      displayName: clampStr(input.displayName || emailLower.split('@')[0], 120),
+      role: input.role,
+      permissions: input.permissions,
+      active: true,
+      invitedBy: user.uid,
+      invitedByName: actor.name,
+      claimedUid: '',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateMemberAndAccessPermissions(
+  workspaceId: string,
+  input: {
+    accessDoc?: WorkspaceAccess;
+    memberDoc?: WorkspaceMember;
+    displayName: string;
+    role: UserRole;
+    permissions: PermissionMatrix;
+    active: boolean;
+  }
+): Promise<void> {
+  try {
+    if (input.accessDoc) {
+      await updateDoc(doc(db, 'workspaceAccess', input.accessDoc.id), {
+        displayName: clampStr(input.displayName, 120),
+        role: input.role,
+        permissions: input.permissions,
+        active: input.active,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    if (input.memberDoc) {
+      await updateDoc(doc(db, 'workspaces', workspaceId, 'members', input.memberDoc.id), {
+        displayName: clampStr(input.displayName, 120),
+        role: input.role,
+        permissions: input.permissions,
+        active: input.active,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `workspaces/${workspaceId}/members`);
+  }
+}
+
+export async function removeWorkspaceAccess(
+  workspaceId: string,
+  accessId?: string,
+  memberId?: string
+): Promise<void> {
+  try {
+    if (accessId) {
+      await deleteDoc(doc(db, 'workspaceAccess', accessId));
+    }
+    if (memberId) {
+      await deleteDoc(doc(db, 'workspaces', workspaceId, 'members', memberId));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `workspaces/${workspaceId}/members`);
+  }
+}
+
+// ============================================================================
+// Customers, Projects & Balance Synchronization
+// ============================================================================
+export async function syncCustomerBalance(workspaceId: string, customerId: string): Promise<void> {
+  const custPath = `workspaces/${workspaceId}/customers/${customerId}`;
+  try {
+    const [ordersSnap, paymentsSnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(db, 'workspaces', workspaceId, 'salesOrders'),
+          where('workspaceId', '==', workspaceId),
+          where('customerId', '==', customerId),
+          limit(200)
+        )
+      ),
+      getDocs(
+        query(
+          collection(db, 'workspaces', workspaceId, 'payments'),
+          where('workspaceId', '==', workspaceId),
+          where('customerId', '==', customerId),
+          limit(200)
+        )
+      ),
+    ]);
+
+    const totalOrdersValue = ordersSnap.docs.reduce(
+      (sum, d) => sum + (Number(d.data().totalAmount) || 0),
+      0
+    );
+    const totalPaid = paymentsSnap.docs.reduce(
+      (sum, d) => sum + (Number(d.data().amount) || 0),
+      0
+    );
+    const remainingBalance = Number((totalOrdersValue - totalPaid).toFixed(2));
+
+    await updateDoc(doc(db, custPath), {
+      totalOrdersValue: Number(totalOrdersValue.toFixed(2)),
+      totalPaid: Number(totalPaid.toFixed(2)),
+      remainingBalance,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, custPath);
+  }
+}
+
+export async function createCustomer(
+  workspaceId: string,
+  user: User,
+  input: {
+    code: string;
+    name: string;
+    salesRepName: string;
+    contactPerson?: string;
+    phone?: string;
+    email?: string;
+    address?: string;
+    notes?: string;
+    currency: CurrencyCode;
+  }
+): Promise<string> {
+  const id = makeId('cust');
+  const path = `workspaces/${workspaceId}/customers/${id}`;
+  try {
+    await setDoc(doc(db, path), {
+      workspaceId,
+      code: sanitizeCode(input.code, `CUST-${Date.now().toString().slice(-4)}`),
+      name: clampStr(input.name, 160),
+      salesRepName: clampStr(input.salesRepName, 120),
+      contactPerson: clampStr(input.contactPerson, 120),
+      phone: clampStr(input.phone, 40),
+      email: clampStr(input.email, 160),
+      address: clampStr(input.address, 240),
+      notes: clampStr(input.notes, 1000),
+      currency: input.currency,
+      totalOrdersValue: 0,
+      totalPaid: 0,
+      remainingBalance: 0,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateCustomer(
+  workspaceId: string,
+  customerId: string,
+  input: {
+    code: string;
+    name: string;
+    salesRepName: string;
+    contactPerson?: string;
+    phone?: string;
+    email?: string;
+    address?: string;
+    notes?: string;
+    currency: CurrencyCode;
+  }
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/customers/${customerId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      code: sanitizeCode(input.code, 'CUST'),
+      name: clampStr(input.name, 160),
+      salesRepName: clampStr(input.salesRepName, 120),
+      contactPerson: clampStr(input.contactPerson, 120),
+      phone: clampStr(input.phone, 40),
+      email: clampStr(input.email, 160),
+      address: clampStr(input.address, 240),
+      notes: clampStr(input.notes, 1000),
+      currency: input.currency,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteCustomer(workspaceId: string, customerId: string): Promise<void> {
+  const path = `workspaces/${workspaceId}/customers/${customerId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createProject(
+  workspaceId: string,
+  user: User,
+  input: {
+    customer: Customer;
+    name: string;
+    attentionTo: string;
+    salesRepName: string;
+    location?: string;
+    status: ProjectStatus;
+    notes?: string;
+  }
+): Promise<string> {
+  const id = makeId('prj');
+  const path = `workspaces/${workspaceId}/projects/${id}`;
+  try {
+    await setDoc(doc(db, path), {
+      workspaceId,
+      customerId: input.customer.id,
+      customerCode: clampStr(input.customer.code, 40),
+      customerName: clampStr(input.customer.name, 160),
+      name: clampStr(input.name, 180),
+      attentionTo: clampStr(input.attentionTo, 120),
+      salesRepName: clampStr(input.salesRepName || input.customer.salesRepName, 120),
+      location: clampStr(input.location, 180),
+      status: input.status,
+      notes: clampStr(input.notes, 1000),
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateProject(
+  workspaceId: string,
+  projectId: string,
+  input: {
+    name: string;
+    attentionTo: string;
+    salesRepName: string;
+    location?: string;
+    status: ProjectStatus;
+    notes?: string;
+  }
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/projects/${projectId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      name: clampStr(input.name, 180),
+      attentionTo: clampStr(input.attentionTo, 120),
+      salesRepName: clampStr(input.salesRepName, 120),
+      location: clampStr(input.location, 180),
+      status: input.status,
+      notes: clampStr(input.notes, 1000),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteProject(workspaceId: string, projectId: string): Promise<void> {
+  const path = `workspaces/${workspaceId}/projects/${projectId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function recordCustomerPayment(
+  workspaceId: string,
+  user: User,
+  input: {
+    customer: Customer;
+    salesOrder?: SalesOrder;
+    amount: number;
+    currency: CurrencyCode;
+    paymentDate: string;
+    method: PaymentMethod;
+    reference?: string;
+    notes?: string;
+  }
+): Promise<string> {
+  const actor = actorInfo(user);
+  const id = makeId('pay');
+  const path = `workspaces/${workspaceId}/payments/${id}`;
+  const amount = Math.max(0.01, Number(input.amount) || 0);
+  try {
+    await setDoc(doc(db, path), {
+      workspaceId,
+      customerId: input.customer.id,
+      salesOrderId: input.salesOrder?.id || '',
+      orderNumber: input.salesOrder?.orderNumber || '',
+      amount,
+      currency: input.currency,
+      paymentDate: input.paymentDate,
+      method: input.method,
+      reference: clampStr(input.reference, 80),
+      notes: clampStr(input.notes, 500),
+      createdBy: actor.uid,
+      createdByName: actor.name,
+      createdAt: serverTimestamp(),
+    });
+
+    if (input.salesOrder) {
+      const newPaid = Number((input.salesOrder.paidAmount + amount).toFixed(2));
+      const newRem = Number((input.salesOrder.totalAmount - newPaid).toFixed(2));
+      await updateDoc(doc(db, 'workspaces', workspaceId, 'salesOrders', input.salesOrder.id), {
+        paidAmount: newPaid,
+        remainingAmount: newRem,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await syncCustomerBalance(workspaceId, input.customer.id);
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+// ============================================================================
+// Quotations & Revisions
+// ============================================================================
+export async function createQuotation(
+  workspaceId: string,
+  user: User,
+  input: {
+    quoteNumber: string;
+    customer: Customer;
+    projectId?: string;
+    projectName: string;
+    attentionTo: string;
+    salesRepName: string;
+    currency: CurrencyCode;
+    issueDate: string;
+    validityDays: number;
+    status: QuotationStatus;
+    items: LineItem[];
+    taxRate: number;
+    notes?: string;
+  }
+): Promise<string> {
+  const actor = actorInfo(user);
+  const id = makeId('qt');
+  const items = sanitizeLineItems(input.items);
+  const subtotal = Number(items.reduce((s, it) => s + it.total, 0).toFixed(2));
+  const taxRate = Math.min(100, Math.max(0, Number(input.taxRate) || 0));
+  const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
+  const validityDays = Math.max(1, Math.round(Number(input.validityDays) || 15));
+  const expiryDate = addDaysISO(input.issueDate, validityDays);
+  const path = `workspaces/${workspaceId}/quotations/${id}`;
+
+  try {
+    await setDoc(doc(db, path), {
+      workspaceId,
+      quoteNumber: clampStr(input.quoteNumber, 40),
+      currentVersion: 1,
+      customerId: input.customer.id,
+      customerCode: clampStr(input.customer.code, 40),
+      customerName: clampStr(input.customer.name, 160),
+      projectId: clampStr(input.projectId, 128),
+      projectName: clampStr(input.projectName, 180),
+      attentionTo: clampStr(input.attentionTo, 120),
+      salesRepName: clampStr(input.salesRepName || input.customer.salesRepName, 120),
+      currency: input.currency,
+      issueDate: input.issueDate,
+      validityDays,
+      expiryDate,
+      status: input.status,
+      items,
+      subtotal,
+      taxRate,
+      totalAmount,
+      lastModificationNote: 'الإصدار الأول للعرض',
+      notes: clampStr(input.notes, 1000),
+      convertedOrderId: '',
+      createdBy: actor.uid,
+      createdByName: actor.name,
+      createdByEmail: actor.email,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(doc(db, 'workspaces', workspaceId, 'quotations', id, 'revisions', makeId('qrev')), {
+      workspaceId,
+      quotationId: id,
+      versionNumber: 1,
+      changeReason: 'الإصدار الأول لعرض السعر',
+      items,
+      subtotal,
+      taxRate,
+      totalAmount,
+      validityDays,
+      expiryDate,
+      editedBy: actor.uid,
+      editedByName: actor.name,
+      editedByEmail: actor.email,
+      createdAt: serverTimestamp(),
+    });
+
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createQuotationRevision(
+  workspaceId: string,
+  user: User,
+  quotation: Quotation,
+  input: {
+    projectId?: string;
+    projectName: string;
+    attentionTo: string;
+    salesRepName: string;
+    currency: CurrencyCode;
+    issueDate: string;
+    validityDays: number;
+    status: QuotationStatus;
+    items: LineItem[];
+    taxRate: number;
+    changeReason: string;
+    notes?: string;
+  }
+): Promise<void> {
+  const actor = actorInfo(user);
+  const nextVersion = quotation.currentVersion + 1;
+  const items = sanitizeLineItems(input.items);
+  const subtotal = Number(items.reduce((s, it) => s + it.total, 0).toFixed(2));
+  const taxRate = Math.min(100, Math.max(0, Number(input.taxRate) || 0));
+  const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
+  const validityDays = Math.max(1, Math.round(Number(input.validityDays) || 15));
+  const expiryDate = addDaysISO(input.issueDate, validityDays);
+  const path = `workspaces/${workspaceId}/quotations/${quotation.id}`;
+
+  try {
+    await updateDoc(doc(db, path), {
+      currentVersion: nextVersion,
+      projectId: clampStr(input.projectId, 128),
+      projectName: clampStr(input.projectName, 180),
+      attentionTo: clampStr(input.attentionTo, 120),
+      salesRepName: clampStr(input.salesRepName, 120),
+      currency: input.currency,
+      issueDate: input.issueDate,
+      validityDays,
+      expiryDate,
+      status: input.status,
+      items,
+      subtotal,
+      taxRate,
+      totalAmount,
+      lastModificationNote: clampStr(input.changeReason, 500),
+      notes: clampStr(input.notes, 1000),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(
+      doc(db, 'workspaces', workspaceId, 'quotations', quotation.id, 'revisions', makeId('qrev')),
+      {
+        workspaceId,
+        quotationId: quotation.id,
+        versionNumber: nextVersion,
+        changeReason: clampStr(input.changeReason || `تعديل الإصدار رقم ${nextVersion}`, 500),
+        items,
+        subtotal,
+        taxRate,
+        totalAmount,
+        validityDays,
+        expiryDate,
+        editedBy: actor.uid,
+        editedByName: actor.name,
+        editedByEmail: actor.email,
+        createdAt: serverTimestamp(),
+      }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateQuotationStatus(
+  workspaceId: string,
+  quotationId: string,
+  status: QuotationStatus
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/quotations/${quotationId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteQuotation(workspaceId: string, quotationId: string): Promise<void> {
+  const path = `workspaces/${workspaceId}/quotations/${quotationId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchQuotationRevisions(
+  workspaceId: string,
+  quotationId: string
+): Promise<QuotationRevision[]> {
+  const path = `workspaces/${workspaceId}/quotations/${quotationId}/revisions`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('workspaceId', '==', workspaceId),
+        orderBy('versionNumber', 'desc'),
+        limit(50)
+      )
+    );
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<QuotationRevision, 'id'>) }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+// ============================================================================
+// Sales Orders & Revisions
+// ============================================================================
+export async function createSalesOrder(
+  workspaceId: string,
+  user: User,
+  input: {
+    orderNumber: string;
+    quotation?: Quotation;
+    customer: Customer;
+    projectId?: string;
+    projectName: string;
+    attentionTo: string;
+    salesRepName: string;
+    stage: WorkflowStage;
+    currency: CurrencyCode;
+    orderDate: string;
+    deliveryDate?: string;
+    items: LineItem[];
+    taxRate: number;
+    notes?: string;
+  }
+): Promise<string> {
+  const actor = actorInfo(user);
+  const id = makeId('so');
+  const items = sanitizeLineItems(input.items);
+  const subtotal = Number(items.reduce((s, it) => s + it.total, 0).toFixed(2));
+  const taxRate = Math.min(100, Math.max(0, Number(input.taxRate) || 0));
+  const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
+  const path = `workspaces/${workspaceId}/salesOrders/${id}`;
+
+  try {
+    await setDoc(doc(db, path), {
+      workspaceId,
+      orderNumber: clampStr(input.orderNumber, 40),
+      currentVersion: 1,
+      quotationId: input.quotation?.id || '',
+      quotationNumber: input.quotation?.quoteNumber || '',
+      customerId: input.customer.id,
+      customerCode: clampStr(input.customer.code, 40),
+      customerName: clampStr(input.customer.name, 160),
+      projectId: clampStr(input.projectId, 128),
+      projectName: clampStr(input.projectName, 180),
+      attentionTo: clampStr(input.attentionTo, 120),
+      salesRepName: clampStr(input.salesRepName || input.customer.salesRepName, 120),
+      stageId: input.stage.id,
+      stageName: clampStr(input.stage.name, 80),
+      currency: input.currency,
+      orderDate: input.orderDate,
+      deliveryDate: clampStr(input.deliveryDate, 10),
+      items,
+      subtotal,
+      taxRate,
+      totalAmount,
+      paidAmount: 0,
+      remainingAmount: totalAmount,
+      lastModificationNote: input.quotation
+        ? `تم الإنشاء من عرض السعر ${input.quotation.quoteNumber}`
+        : 'الإصدار الأول لأمر البيع',
+      notes: clampStr(input.notes, 1000),
+      createdBy: actor.uid,
+      createdByName: actor.name,
+      createdByEmail: actor.email,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(doc(db, 'workspaces', workspaceId, 'salesOrders', id, 'revisions', makeId('orev')), {
+      workspaceId,
+      orderId: id,
+      versionNumber: 1,
+      changeNote: input.quotation
+        ? `تم التحويل من عرض السعر ${input.quotation.quoteNumber}`
+        : 'الإصدار الأول لأمر البيع',
+      items,
+      subtotal,
+      taxRate,
+      totalAmount,
+      editedBy: actor.uid,
+      editedByName: actor.name,
+      editedByEmail: actor.email,
+      createdAt: serverTimestamp(),
+    });
+
+    if (input.quotation && input.quotation.status !== 'converted') {
+      await updateDoc(doc(db, 'workspaces', workspaceId, 'quotations', input.quotation.id), {
+        status: 'converted',
+        convertedOrderId: id,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    // Automatically carry over any drawings linked to this quotation onto the new sales order
+    if (input.quotation) {
+      const drawingsSnap = await getDocs(
+        query(
+          collection(db, 'workspaces', workspaceId, 'drawings'),
+          where('workspaceId', '==', workspaceId),
+          limit(200)
+        )
+      );
+      const matchingDrawings = drawingsSnap.docs.filter(
+        (d) => d.data().quotationId === input.quotation!.id && !d.data().salesOrderId
+      );
+      if (matchingDrawings.length > 0) {
+        const carryBatch = writeBatch(db);
+        for (const dDoc of matchingDrawings) {
+          carryBatch.update(dDoc.ref, {
+            salesOrderId: id,
+            orderNumber: clampStr(input.orderNumber, 40),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await carryBatch.commit();
+      }
+    }
+
+    await syncCustomerBalance(workspaceId, input.customer.id);
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createOrderRevision(
+  workspaceId: string,
+  user: User,
+  order: SalesOrder,
+  input: {
+    projectId?: string;
+    projectName: string;
+    attentionTo: string;
+    salesRepName: string;
+    currency: CurrencyCode;
+    deliveryDate?: string;
+    items: LineItem[];
+    taxRate: number;
+    changeNote: string;
+    notes?: string;
+  }
+): Promise<void> {
+  const actor = actorInfo(user);
+  const nextVersion = order.currentVersion + 1;
+  const items = sanitizeLineItems(input.items);
+  const subtotal = Number(items.reduce((s, it) => s + it.total, 0).toFixed(2));
+  const taxRate = Math.min(100, Math.max(0, Number(input.taxRate) || 0));
+  const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
+  const remainingAmount = Number((totalAmount - order.paidAmount).toFixed(2));
+  const path = `workspaces/${workspaceId}/salesOrders/${order.id}`;
+
+  try {
+    await updateDoc(doc(db, path), {
+      currentVersion: nextVersion,
+      projectId: clampStr(input.projectId, 128),
+      projectName: clampStr(input.projectName, 180),
+      attentionTo: clampStr(input.attentionTo, 120),
+      salesRepName: clampStr(input.salesRepName, 120),
+      currency: input.currency,
+      deliveryDate: clampStr(input.deliveryDate, 10),
+      items,
+      subtotal,
+      taxRate,
+      totalAmount,
+      remainingAmount,
+      lastModificationNote: clampStr(input.changeNote, 500),
+      notes: clampStr(input.notes, 1000),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(
+      doc(db, 'workspaces', workspaceId, 'salesOrders', order.id, 'revisions', makeId('orev')),
+      {
+        workspaceId,
+        orderId: order.id,
+        versionNumber: nextVersion,
+        changeNote: clampStr(input.changeNote || `تعديل الإصدار رقم ${nextVersion}`, 500),
+        items,
+        subtotal,
+        taxRate,
+        totalAmount,
+        editedBy: actor.uid,
+        editedByName: actor.name,
+        editedByEmail: actor.email,
+        createdAt: serverTimestamp(),
+      }
+    );
+
+    await syncCustomerBalance(workspaceId, order.customerId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function moveOrderStage(
+  workspaceId: string,
+  orderId: string,
+  stage: WorkflowStage
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/salesOrders/${orderId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      stageId: stage.id,
+      stageName: clampStr(stage.name, 80),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteSalesOrder(
+  workspaceId: string,
+  order: SalesOrder
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/salesOrders/${order.id}`;
+  try {
+    await deleteDoc(doc(db, path));
+    await syncCustomerBalance(workspaceId, order.customerId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchOrderRevisions(
+  workspaceId: string,
+  orderId: string
+): Promise<SalesOrderRevision[]> {
+  const path = `workspaces/${workspaceId}/salesOrders/${orderId}/revisions`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('workspaceId', '==', workspaceId),
+        orderBy('versionNumber', 'desc'),
+        limit(50)
+      )
+    );
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SalesOrderRevision, 'id'>) }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+// ============================================================================
+// Engineering Drawings & Revisions
+// ============================================================================
+export async function createDrawing(
+  workspaceId: string,
+  user: User,
+  input: {
+    order?: SalesOrder;
+    quotation?: Quotation;
+    lineItem: LineItem;
+    drawingCode: string;
+    title: string;
+    revision: string;
+    status: DrawingStatus;
+    sentDate?: string;
+    approvedDate?: string;
+    approvedBy?: string;
+    fileUrl?: string;
+    notes?: string;
+  }
+): Promise<string> {
+  const actor = actorInfo(user);
+  const id = makeId('drw');
+  const path = `workspaces/${workspaceId}/drawings/${id}`;
+  const parentCustomerId = input.order?.customerId || input.quotation?.customerId;
+  const parentCustomerName = input.order?.customerName || input.quotation?.customerName;
+  const parentProjectName = input.order?.projectName || input.quotation?.projectName;
+
+  if (!parentCustomerId || !parentCustomerName || !parentProjectName) {
+    throw new Error('يجب ربط الرسم الهندسي بعرض سعر أو أمر بيع صالح.');
+  }
+
+  try {
+    await setDoc(doc(db, path), {
+      workspaceId,
+      quotationId: input.quotation?.id || input.order?.quotationId || '',
+      quoteNumber: clampStr(input.quotation?.quoteNumber || input.order?.quotationNumber, 40),
+      salesOrderId: input.order?.id || '',
+      orderNumber: clampStr(input.order?.orderNumber, 40),
+      lineItemId: sanitizeCode(input.lineItem.id, 'item_1'),
+      lineItemDescription: clampStr(input.lineItem.description, 240),
+      customerId: parentCustomerId,
+      customerName: clampStr(parentCustomerName, 160),
+      projectName: clampStr(parentProjectName, 180),
+      drawingCode: clampStr(input.drawingCode, 60),
+      title: clampStr(input.title, 180),
+      currentVersion: 1,
+      revision: clampStr(input.revision || 'Rev A', 20),
+      status: input.status,
+      sentDate: clampStr(input.sentDate, 10),
+      approvedDate: clampStr(input.approvedDate, 10),
+      approvedBy: clampStr(input.approvedBy, 120),
+      fileUrl: clampStr(input.fileUrl, 500),
+      lastModificationNote: 'الإصدار الأول للرسم الهندسي',
+      notes: clampStr(input.notes, 1000),
+      createdBy: actor.uid,
+      createdByName: actor.name,
+      createdByEmail: actor.email,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(doc(db, 'workspaces', workspaceId, 'drawings', id, 'revisions', makeId('drev')), {
+      workspaceId,
+      drawingId: id,
+      versionNumber: 1,
+      revisionLabel: clampStr(input.revision || 'Rev A', 20),
+      status: input.status,
+      sentDate: clampStr(input.sentDate, 10),
+      approvedDate: clampStr(input.approvedDate, 10),
+      fileUrl: clampStr(input.fileUrl, 500),
+      changeNote: 'تسجيل الرسم الهندسي وإصداره الأول',
+      editedBy: actor.uid,
+      editedByName: actor.name,
+      editedByEmail: actor.email,
+      createdAt: serverTimestamp(),
+    });
+
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createDrawingRevision(
+  workspaceId: string,
+  user: User,
+  drawing: EngineeringDrawing,
+  input: {
+    drawingCode: string;
+    title: string;
+    revision: string;
+    status: DrawingStatus;
+    sentDate?: string;
+    approvedDate?: string;
+    approvedBy?: string;
+    fileUrl?: string;
+    changeNote: string;
+    notes?: string;
+  }
+): Promise<void> {
+  const actor = actorInfo(user);
+  const nextVersion = (drawing.currentVersion || 1) + 1;
+  const path = `workspaces/${workspaceId}/drawings/${drawing.id}`;
+  try {
+    await updateDoc(doc(db, path), {
+      drawingCode: clampStr(input.drawingCode, 60),
+      title: clampStr(input.title, 180),
+      currentVersion: nextVersion,
+      revision: clampStr(input.revision, 20),
+      status: input.status,
+      sentDate: clampStr(input.sentDate, 10),
+      approvedDate: clampStr(input.approvedDate, 10),
+      approvedBy: clampStr(input.approvedBy, 120),
+      fileUrl: clampStr(input.fileUrl, 500),
+      lastModificationNote: clampStr(input.changeNote, 500),
+      notes: clampStr(input.notes, 1000),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(
+      doc(db, 'workspaces', workspaceId, 'drawings', drawing.id, 'revisions', makeId('drev')),
+      {
+        workspaceId,
+        drawingId: drawing.id,
+        versionNumber: nextVersion,
+        revisionLabel: clampStr(input.revision, 20),
+        status: input.status,
+        sentDate: clampStr(input.sentDate, 10),
+        approvedDate: clampStr(input.approvedDate, 10),
+        fileUrl: clampStr(input.fileUrl, 500),
+        changeNote: clampStr(input.changeNote || `إصدار ${input.revision}`, 500),
+        editedBy: actor.uid,
+        editedByName: actor.name,
+        editedByEmail: actor.email,
+        createdAt: serverTimestamp(),
+      }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteDrawing(workspaceId: string, drawingId: string): Promise<void> {
+  const path = `workspaces/${workspaceId}/drawings/${drawingId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchDrawingRevisions(
+  workspaceId: string,
+  drawingId: string
+): Promise<DrawingRevision[]> {
+  const path = `workspaces/${workspaceId}/drawings/${drawingId}/revisions`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('workspaceId', '==', workspaceId),
+        orderBy('versionNumber', 'desc'),
+        limit(50)
+      )
+    );
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DrawingRevision, 'id'>) }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+// ============================================================================
+// Inspection Reports & Revisions
+// ============================================================================
+export async function createInspectionReport(
+  workspaceId: string,
+  user: User,
+  input: {
+    order: SalesOrder;
+    reportNumber: string;
+    inspectorName: string;
+    inspectionDate: string;
+    result: InspectionResult;
+    checklistItems: ChecklistItem[];
+    attachmentUrl?: string;
+    notes?: string;
+  }
+): Promise<string> {
+  const actor = actorInfo(user);
+  const id = makeId('ins');
+  const checklistItems = sanitizeChecklistItems(input.checklistItems);
+  const path = `workspaces/${workspaceId}/inspectionReports/${id}`;
+
+  try {
+    await setDoc(doc(db, path), {
+      workspaceId,
+      salesOrderId: input.order.id,
+      orderNumber: clampStr(input.order.orderNumber, 40),
+      customerId: input.order.customerId,
+      customerName: clampStr(input.order.customerName, 160),
+      projectName: clampStr(input.order.projectName, 180),
+      reportNumber: clampStr(input.reportNumber, 40),
+      currentVersion: 1,
+      inspectorName: clampStr(input.inspectorName, 120),
+      inspectionDate: input.inspectionDate,
+      result: input.result,
+      checklistItems,
+      attachmentUrl: clampStr(input.attachmentUrl, 500),
+      notes: clampStr(input.notes, 1000),
+      createdBy: actor.uid,
+      createdByName: actor.name,
+      createdByEmail: actor.email,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(
+      doc(db, 'workspaces', workspaceId, 'inspectionReports', id, 'revisions', makeId('irev')),
+      {
+        workspaceId,
+        reportId: id,
+        versionNumber: 1,
+        changeNote: 'الإصدار الأول لمحضر الفحص',
+        result: input.result,
+        checklistItems,
+        inspectorName: clampStr(input.inspectorName, 120),
+        editedBy: actor.uid,
+        editedByName: actor.name,
+        editedByEmail: actor.email,
+        createdAt: serverTimestamp(),
+      }
+    );
+
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createInspectionRevision(
+  workspaceId: string,
+  user: User,
+  report: InspectionReport,
+  input: {
+    inspectorName: string;
+    inspectionDate: string;
+    result: InspectionResult;
+    checklistItems: ChecklistItem[];
+    attachmentUrl?: string;
+    notes?: string;
+    changeNote: string;
+  }
+): Promise<void> {
+  const actor = actorInfo(user);
+  const nextVersion = report.currentVersion + 1;
+  const checklistItems = sanitizeChecklistItems(input.checklistItems);
+  const path = `workspaces/${workspaceId}/inspectionReports/${report.id}`;
+
+  try {
+    await updateDoc(doc(db, path), {
+      currentVersion: nextVersion,
+      inspectorName: clampStr(input.inspectorName, 120),
+      inspectionDate: input.inspectionDate,
+      result: input.result,
+      checklistItems,
+      attachmentUrl: clampStr(input.attachmentUrl, 500),
+      notes: clampStr(input.notes, 1000),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(
+      doc(
+        db,
+        'workspaces',
+        workspaceId,
+        'inspectionReports',
+        report.id,
+        'revisions',
+        makeId('irev')
+      ),
+      {
+        workspaceId,
+        reportId: report.id,
+        versionNumber: nextVersion,
+        changeNote: clampStr(input.changeNote || `إصدار الفحص رقم ${nextVersion}`, 500),
+        result: input.result,
+        checklistItems,
+        inspectorName: clampStr(input.inspectorName, 120),
+        editedBy: actor.uid,
+        editedByName: actor.name,
+        editedByEmail: actor.email,
+        createdAt: serverTimestamp(),
+      }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteInspectionReport(
+  workspaceId: string,
+  reportId: string
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/inspectionReports/${reportId}`;
+  try {
+    await deleteDoc(doc(db, path));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function fetchInspectionRevisions(
+  workspaceId: string,
+  reportId: string
+): Promise<InspectionRevision[]> {
+  const path = `workspaces/${workspaceId}/inspectionReports/${reportId}/revisions`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('workspaceId', '==', workspaceId),
+        orderBy('versionNumber', 'desc'),
+        limit(50)
+      )
+    );
+    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<InspectionRevision, 'id'>) }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+// ============================================================================
+// Explicit Demo Seed (User-Triggered Only)
+// ============================================================================
+export async function seedSampleOperationalData(
+  workspaceId: string,
+  user: User,
+  stages: WorkflowStage[]
+): Promise<void> {
+  const actor = actorInfo(user);
+  const s1 = stages[0] || { id: 'stage_quote_sent', name: 'تم ارسال عرض السعر' };
+  const s2 = stages[1] || s1;
+  const s3 = stages[2] || s1;
+  const s4 = stages[3] || s1;
+
+  // Customer 1
+  const c1Id = await createCustomer(workspaceId, user, {
+    code: 'CL-1042',
+    name: 'شركة النيل للمقاولات والإنشاءات المعدنية',
+    salesRepName: 'أحمد منصور',
+    contactPerson: 'م. طارق الشناوي',
+    phone: '01024589631',
+    email: 'procurement@nile-steel.eg',
+    address: 'العاشر من رمضان - المنطقة الصناعية الثالثة',
+    currency: 'EGP',
+    notes: 'عميل استراتيجي - تعامل آجل 30 يوم بعد اعتماد محضر الفحص.',
+  });
+
+  // Customer 2
+  const c2Id = await createCustomer(workspaceId, user, {
+    code: 'CL-1088',
+    name: 'المجموعة الهندسية للتطوير العقاري',
+    salesRepName: 'سارة عبد الرحمن',
+    contactPerson: 'م. كريم الفقي',
+    phone: '01148752310',
+    email: 'projects@enggroup.com',
+    address: 'القاهرة الجديدة - التجمع الخامس',
+    currency: 'EGP',
+    notes: 'توريد وتركيب لوحات توزيع وهياكل معدنية.',
+  });
+
+  const c1Snap = await getDoc(doc(db, 'workspaces', workspaceId, 'customers', c1Id));
+  const c2Snap = await getDoc(doc(db, 'workspaces', workspaceId, 'customers', c2Id));
+  const c1 = { id: c1Id, ...(c1Snap.data() as Omit<Customer, 'id'>) };
+  const c2 = { id: c2Id, ...(c2Snap.data() as Omit<Customer, 'id'>) };
+
+  const p1Id = await createProject(workspaceId, user, {
+    customer: c1,
+    name: 'توسعات مصنع الحديد والصلب - المرحلة الثانية',
+    attentionTo: 'م. طارق الشناوي - مدير المشتريات الفنية',
+    salesRepName: 'أحمد منصور',
+    location: 'السويس - المنطقة الاقتصادية',
+    status: 'active',
+  });
+
+  const p2Id = await createProject(workspaceId, user, {
+    customer: c2,
+    name: 'مول الأعمال الإداري - محور التسعين',
+    attentionTo: 'م. كريم الفقي - مدير المشروع',
+    salesRepName: 'سارة عبد الرحمن',
+    location: 'القاهرة الجديدة',
+    status: 'active',
+  });
+
+  const today = todayISO();
+
+  // Quotation 1 (Approved & converted)
+  const q1Id = await createQuotation(workspaceId, user, {
+    quoteNumber: 'QT-2026-011',
+    customer: c1,
+    projectId: p1Id,
+    projectName: 'توسعات مصنع الحديد والصلب - المرحلة الثانية',
+    attentionTo: 'م. طارق الشناوي',
+    salesRepName: 'أحمد منصور',
+    currency: 'EGP',
+    issueDate: today,
+    validityDays: 14,
+    status: 'approved',
+    taxRate: 14,
+    items: [
+      {
+        id: 'i1',
+        description: 'جمالونات حديد مجلفن ساخن حسب الرسومات المعتمدة',
+        unit: 'طن',
+        quantity: 12,
+        unitPrice: 48500,
+        total: 582000,
+      },
+      {
+        id: 'i2',
+        description: 'ألواح تغطية ساندوتش بانل سمك 5 سم',
+        unit: 'م2',
+        quantity: 450,
+        unitPrice: 920,
+        total: 414000,
+      },
+    ],
+    notes: 'شامل التوريد والاختبار المبدئي بالموقع.',
+  });
+
+  // Quotation 2 (Expiring soon)
+  const q2Id = await createQuotation(workspaceId, user, {
+    quoteNumber: 'QT-2026-014',
+    customer: c2,
+    projectId: p2Id,
+    projectName: 'مول الأعمال الإداري - محور التسعين',
+    attentionTo: 'م. كريم الفقي',
+    salesRepName: 'سارة عبد الرحمن',
+    currency: 'EGP',
+    issueDate: addDaysISO(today, -12),
+    validityDays: 15,
+    status: 'sent',
+    taxRate: 14,
+    items: [
+      {
+        id: 'i1',
+        description: 'واجهات ألمنيوم وزجاج مزدوج عازل للحرارة',
+        unit: 'م2',
+        quantity: 280,
+        unitPrice: 3650,
+        total: 1022000,
+      },
+    ],
+    notes: 'صلاحية العرض 15 يوماً من تاريخ الإصدار.',
+  });
+
+  const [q1Snap, q2Snap] = await Promise.all([
+    getDoc(doc(db, 'workspaces', workspaceId, 'quotations', q1Id)),
+    getDoc(doc(db, 'workspaces', workspaceId, 'quotations', q2Id)),
+  ]);
+  const q1 = { id: q1Id, ...(q1Snap.data() as Omit<Quotation, 'id'>) };
+  const q2 = { id: q2Id, ...(q2Snap.data() as Omit<Quotation, 'id'>) };
+
+  // Sales Order 1 (from q1)
+  const so1Id = await createSalesOrder(workspaceId, user, {
+    orderNumber: 'SO-2026-005',
+    quotation: q1,
+    customer: c1,
+    projectId: p1Id,
+    projectName: q1.projectName,
+    attentionTo: q1.attentionTo,
+    salesRepName: q1.salesRepName,
+    stage: s3 as WorkflowStage,
+    currency: 'EGP',
+    orderDate: today,
+    deliveryDate: addDaysISO(today, 30),
+    items: q1.items,
+    taxRate: 14,
+    notes: 'تم استلام الدفعة المقدمة وجاري اعتماد الرسومات التنفيذية.',
+  });
+
+  // Sales Order 2
+  const so2Id = await createSalesOrder(workspaceId, user, {
+    orderNumber: 'SO-2026-006',
+    customer: c2,
+    projectId: p2Id,
+    projectName: 'مول الأعمال الإداري - محور التسعين',
+    attentionTo: 'م. كريم الفقي',
+    salesRepName: 'سارة عبد الرحمن',
+    stage: s4 as WorkflowStage,
+    currency: 'EGP',
+    orderDate: today,
+    deliveryDate: addDaysISO(today, 21),
+    items: [
+      {
+        id: 'i1',
+        description: 'درابزين ستانلس ستيل 304 مع زجاج سيكوريت',
+        unit: 'متر طولي',
+        quantity: 140,
+        unitPrice: 2800,
+        total: 392000,
+      },
+    ],
+    taxRate: 14,
+    notes: 'الرسومات معتمدة وموجه للتصنيع والفحص.',
+  });
+
+  const [so1Snap, so2Snap] = await Promise.all([
+    getDoc(doc(db, 'workspaces', workspaceId, 'salesOrders', so1Id)),
+    getDoc(doc(db, 'workspaces', workspaceId, 'salesOrders', so2Id)),
+  ]);
+  const so1 = { id: so1Id, ...(so1Snap.data() as Omit<SalesOrder, 'id'>) };
+  const so2 = { id: so2Id, ...(so2Snap.data() as Omit<SalesOrder, 'id'>) };
+
+  // Drawings (each linked directly to one line item)
+  await createDrawing(workspaceId, user, {
+    order: so1,
+    lineItem: so1.items[0],
+    drawingCode: 'DWG-STR-101',
+    title: 'المسقط الأفقي وتفاصيل الجمالونات الرئيسية',
+    revision: 'Rev B',
+    status: 'sent',
+    sentDate: today,
+    notes: 'تم تعديل نقاط التثبيت بناءً على ملاحظات الاستشاري.',
+  });
+
+  await createDrawing(workspaceId, user, {
+    quotation: q2,
+    lineItem: q2.items[0],
+    drawingCode: 'DWG-FAC-112',
+    title: 'تفاصيل قطاعات الألمنيوم للواجهات المزدوجة',
+    revision: 'Rev A',
+    status: 'sent',
+    sentDate: today,
+    notes: 'مرفق مع عرض السعر للمراجعة الفنية قبل الترسية.',
+  });
+
+  await createDrawing(workspaceId, user, {
+    order: so2,
+    lineItem: so2.items[0],
+    drawingCode: 'DWG-ARC-204',
+    title: 'قطاعات تثبيت الدرابزين والزجاج السيكوريت',
+    revision: 'Rev C',
+    status: 'approved',
+    sentDate: addDaysISO(today, -4),
+    approvedDate: today,
+    approvedBy: 'م. كريم الفقي',
+    notes: 'معتمد للتنفيذ النهائي.',
+  });
+
+  // Inspection Report
+  await createInspectionReport(workspaceId, user, {
+    order: so2,
+    reportNumber: 'INS-2026-009',
+    inspectorName: actor.name,
+    inspectionDate: today,
+    result: 'passed',
+    checklistItems: [
+      {
+        id: 'chk_1',
+        itemName: 'درابزين ستانلس ستيل 304 (سمك 2 مم)',
+        orderedQty: 140,
+        inspectedQty: 140,
+        acceptedQty: 140,
+        rejectedQty: 0,
+        status: 'passed',
+        remarks: 'مطابق للمواصفات واللحامات سليمة',
+      },
+    ],
+    notes: 'تم الفحص المبدئي قبل الشحن والنتيجة مطابقة.',
+  });
+
+  // Customer Payment
+  await recordCustomerPayment(workspaceId, user, {
+    customer: c1,
+    salesOrder: so1,
+    amount: 400000,
+    currency: 'EGP',
+    paymentDate: today,
+    method: 'bank_transfer',
+    reference: 'TRX-88412',
+    notes: 'دفعة مقدمة 35% من قيمة أمر البيع',
+  });
+}
+
+// Re-export ROLE_PRESETS for convenience
+export { ROLE_PRESETS };

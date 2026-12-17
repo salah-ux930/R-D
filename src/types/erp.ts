@@ -1,0 +1,554 @@
+import type { Timestamp } from 'firebase/firestore';
+
+export type CurrencyCode = 'EGP' | 'SAR' | 'USD' | 'EUR';
+
+export type StageColor = 'blue' | 'emerald' | 'amber' | 'indigo' | 'rose' | 'slate' | 'teal';
+
+export type UserRole = 'admin' | 'sales' | 'engineering' | 'quality' | 'finance' | 'custom';
+
+export interface PermissionMatrix {
+  canManageUsers: boolean;
+  canManageStages: boolean;
+  canManageCustomers: boolean;
+  canCreateEditQuotes: boolean;
+  canApproveQuotes: boolean;
+  canCreateEditOrders: boolean;
+  canManageDrawings: boolean;
+  canManageInspections: boolean;
+  canRecordPayments: boolean;
+  canDeleteRecords: boolean;
+}
+
+export const FULL_ADMIN_PERMISSIONS: PermissionMatrix = {
+  canManageUsers: true,
+  canManageStages: true,
+  canManageCustomers: true,
+  canCreateEditQuotes: true,
+  canApproveQuotes: true,
+  canCreateEditOrders: true,
+  canManageDrawings: true,
+  canManageInspections: true,
+  canRecordPayments: true,
+  canDeleteRecords: true,
+};
+
+export const ROLE_PRESETS: Record<UserRole, { label: string; description: string; permissions: PermissionMatrix }> = {
+  admin: {
+    label: 'مدير النظام',
+    description: 'صلاحيات كاملة لإدارة المستخدمين والمراحل والاعتماد والحذف',
+    permissions: { ...FULL_ADMIN_PERMISSIONS },
+  },
+  sales: {
+    label: 'مسؤول مبيعات',
+    description: 'إدارة العملاء والمشاريع وعروض الأسعار وأوامر البيع',
+    permissions: {
+      canManageUsers: false,
+      canManageStages: false,
+      canManageCustomers: true,
+      canCreateEditQuotes: true,
+      canApproveQuotes: false,
+      canCreateEditOrders: true,
+      canManageDrawings: false,
+      canManageInspections: false,
+      canRecordPayments: false,
+      canDeleteRecords: false,
+    },
+  },
+  engineering: {
+    label: 'مكتب فني / رسومات',
+    description: 'إدارة الرسومات المرسلة والمعتمدة وإصداراتها وتحديث مرحلة الرسومات',
+    permissions: {
+      canManageUsers: false,
+      canManageStages: false,
+      canManageCustomers: false,
+      canCreateEditQuotes: false,
+      canApproveQuotes: false,
+      canCreateEditOrders: false,
+      canManageDrawings: true,
+      canManageInspections: false,
+      canRecordPayments: false,
+      canDeleteRecords: false,
+    },
+  },
+  quality: {
+    label: 'مهندس جودة / فحص',
+    description: 'إصدار وتحديث محاضر الفحص وإصداراتها وقوائم الكميات المفحوصة',
+    permissions: {
+      canManageUsers: false,
+      canManageStages: false,
+      canManageCustomers: false,
+      canCreateEditQuotes: false,
+      canApproveQuotes: false,
+      canCreateEditOrders: false,
+      canManageDrawings: false,
+      canManageInspections: true,
+      canRecordPayments: false,
+      canDeleteRecords: false,
+    },
+  },
+  finance: {
+    label: 'محاسبة وتحصيل',
+    description: 'تسجيل دفعات العملاء ومتابعة الأرصدة والمتبقي',
+    permissions: {
+      canManageUsers: false,
+      canManageStages: false,
+      canManageCustomers: false,
+      canCreateEditQuotes: false,
+      canApproveQuotes: true,
+      canCreateEditOrders: false,
+      canManageDrawings: false,
+      canManageInspections: false,
+      canRecordPayments: true,
+      canDeleteRecords: false,
+    },
+  },
+  custom: {
+    label: 'صلاحيات مخصصة',
+    description: 'تحديد الصلاحيات يدوياً لكل إجراء في النظام',
+    permissions: {
+      canManageUsers: false,
+      canManageStages: false,
+      canManageCustomers: true,
+      canCreateEditQuotes: true,
+      canApproveQuotes: false,
+      canCreateEditOrders: false,
+      canManageDrawings: false,
+      canManageInspections: false,
+      canRecordPayments: false,
+      canDeleteRecords: false,
+    },
+  },
+};
+
+export const PERMISSION_LABELS: { key: keyof PermissionMatrix; label: string }[] = [
+  { key: 'canManageUsers', label: 'إدارة المستخدمين والصلاحيات' },
+  { key: 'canManageStages', label: 'إدارة وتعديل حالات/مراحل العمل' },
+  { key: 'canManageCustomers', label: 'إضافة وتعديل العملاء والمشاريع' },
+  { key: 'canCreateEditQuotes', label: 'إنشاء وتعديل عروض الأسعار وإصداراتها' },
+  { key: 'canApproveQuotes', label: 'اعتماد عروض الأسعار وتغيير حالتها' },
+  { key: 'canCreateEditOrders', label: 'إنشاء وتعديل أوامر البيع وإصداراتها' },
+  { key: 'canManageDrawings', label: 'إدارة الرسومات المرسلة والمعتمدة وإصداراتها' },
+  { key: 'canManageInspections', label: 'إدارة محاضر الفحص وإصداراتها' },
+  { key: 'canRecordPayments', label: 'تسجيل المدفوعات وتحديث أرصدة العملاء' },
+  { key: 'canDeleteRecords', label: 'حذف السجلات والمستندات' },
+];
+
+export interface Workspace {
+  id: string;
+  ownerId: string;
+  name: string;
+  companyName?: string;
+  defaultCurrency: CurrencyCode;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface WorkspaceMember {
+  id: string;
+  workspaceId: string;
+  uid: string;
+  email: string;
+  emailLower: string;
+  displayName?: string;
+  role: UserRole;
+  permissions: PermissionMatrix;
+  active: boolean;
+  accessId?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface WorkspaceAccess {
+  id: string;
+  workspaceId: string;
+  workspaceOwnerId: string;
+  workspaceName: string;
+  emailLower: string;
+  displayName?: string;
+  role: UserRole;
+  permissions: PermissionMatrix;
+  active: boolean;
+  invitedBy: string;
+  invitedByName?: string;
+  claimedUid?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface WorkflowStage {
+  id: string;
+  workspaceId: string;
+  name: string;
+  order: number;
+  color: StageColor;
+  isDefault: boolean;
+  description?: string;
+  createdBy: string;
+}
+
+export interface Customer {
+  id: string;
+  workspaceId: string;
+  code: string;
+  name: string;
+  salesRepName: string;
+  contactPerson?: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+  notes?: string;
+  currency: CurrencyCode;
+  totalOrdersValue: number;
+  totalPaid: number;
+  remainingBalance: number;
+  createdBy: string;
+}
+
+export type ProjectStatus = 'active' | 'completed' | 'on_hold';
+
+export interface Project {
+  id: string;
+  workspaceId: string;
+  customerId: string;
+  customerCode: string;
+  customerName: string;
+  name: string;
+  attentionTo: string;
+  salesRepName: string;
+  location?: string;
+  status: ProjectStatus;
+  notes?: string;
+  createdBy: string;
+}
+
+export interface LineItem {
+  id: string;
+  description: string;
+  unit: string;
+  quantity: number;
+  unitPrice: number;
+  total: number;
+}
+
+export type QuotationStatus = 'draft' | 'sent' | 'approved' | 'rejected' | 'expired' | 'converted';
+
+export interface Quotation {
+  id: string;
+  workspaceId: string;
+  quoteNumber: string;
+  currentVersion: number;
+  customerId: string;
+  customerCode: string;
+  customerName: string;
+  projectId?: string;
+  projectName: string;
+  attentionTo: string;
+  salesRepName: string;
+  currency: CurrencyCode;
+  issueDate: string;
+  validityDays: number;
+  expiryDate: string;
+  status: QuotationStatus;
+  items: LineItem[];
+  subtotal: number;
+  taxRate: number;
+  totalAmount: number;
+  lastModificationNote?: string;
+  notes?: string;
+  convertedOrderId?: string;
+  createdBy: string;
+  createdByName: string;
+  createdByEmail: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface QuotationRevision {
+  id: string;
+  workspaceId: string;
+  quotationId: string;
+  versionNumber: number;
+  changeReason: string;
+  items: LineItem[];
+  subtotal: number;
+  taxRate: number;
+  totalAmount: number;
+  validityDays: number;
+  expiryDate: string;
+  editedBy: string;
+  editedByName: string;
+  editedByEmail: string;
+  createdAt?: Timestamp;
+}
+
+export interface SalesOrder {
+  id: string;
+  workspaceId: string;
+  orderNumber: string;
+  currentVersion: number;
+  quotationId?: string;
+  quotationNumber?: string;
+  customerId: string;
+  customerCode: string;
+  customerName: string;
+  projectId?: string;
+  projectName: string;
+  attentionTo: string;
+  salesRepName: string;
+  stageId: string;
+  stageName: string;
+  currency: CurrencyCode;
+  orderDate: string;
+  deliveryDate?: string;
+  items: LineItem[];
+  subtotal: number;
+  taxRate: number;
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  lastModificationNote?: string;
+  notes?: string;
+  createdBy: string;
+  createdByName: string;
+  createdByEmail: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface SalesOrderRevision {
+  id: string;
+  workspaceId: string;
+  orderId: string;
+  versionNumber: number;
+  changeNote: string;
+  items: LineItem[];
+  subtotal: number;
+  taxRate: number;
+  totalAmount: number;
+  editedBy: string;
+  editedByName: string;
+  editedByEmail: string;
+  createdAt?: Timestamp;
+}
+
+export type DrawingStatus = 'pending' | 'sent' | 'revision_needed' | 'approved';
+
+export interface EngineeringDrawing {
+  id: string;
+  workspaceId: string;
+  quotationId?: string;
+  quoteNumber?: string;
+  salesOrderId?: string;
+  orderNumber?: string;
+  lineItemId: string;
+  lineItemDescription: string;
+  customerId: string;
+  customerName: string;
+  projectName: string;
+  drawingCode: string;
+  title: string;
+  currentVersion: number;
+  revision: string;
+  status: DrawingStatus;
+  sentDate?: string;
+  approvedDate?: string;
+  approvedBy?: string;
+  fileUrl?: string;
+  lastModificationNote?: string;
+  notes?: string;
+  createdBy: string;
+  createdByName: string;
+  createdByEmail: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface DrawingRevision {
+  id: string;
+  workspaceId: string;
+  drawingId: string;
+  versionNumber: number;
+  revisionLabel: string;
+  status: DrawingStatus;
+  sentDate?: string;
+  approvedDate?: string;
+  fileUrl?: string;
+  changeNote: string;
+  editedBy: string;
+  editedByName: string;
+  editedByEmail: string;
+  createdAt?: Timestamp;
+}
+
+export type InspectionResult = 'pending' | 'passed' | 'conditional' | 'failed';
+
+export interface ChecklistItem {
+  id: string;
+  itemName: string;
+  orderedQty: number;
+  inspectedQty: number;
+  acceptedQty: number;
+  rejectedQty: number;
+  status: 'passed' | 'failed' | 'pending';
+  remarks?: string;
+}
+
+export interface InspectionReport {
+  id: string;
+  workspaceId: string;
+  salesOrderId: string;
+  orderNumber: string;
+  customerId: string;
+  customerName: string;
+  projectName: string;
+  reportNumber: string;
+  currentVersion: number;
+  inspectorName: string;
+  inspectionDate: string;
+  result: InspectionResult;
+  checklistItems: ChecklistItem[];
+  attachmentUrl?: string;
+  notes?: string;
+  createdBy: string;
+  createdByName: string;
+  createdByEmail: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface InspectionRevision {
+  id: string;
+  workspaceId: string;
+  reportId: string;
+  versionNumber: number;
+  changeNote: string;
+  result: InspectionResult;
+  checklistItems: ChecklistItem[];
+  inspectorName: string;
+  editedBy: string;
+  editedByName: string;
+  editedByEmail: string;
+  createdAt?: Timestamp;
+}
+
+export type PaymentMethod = 'bank_transfer' | 'cash' | 'cheque' | 'other';
+
+export interface CustomerPayment {
+  id: string;
+  workspaceId: string;
+  customerId: string;
+  salesOrderId?: string;
+  orderNumber?: string;
+  amount: number;
+  currency: CurrencyCode;
+  paymentDate: string;
+  method: PaymentMethod;
+  reference?: string;
+  notes?: string;
+  createdBy: string;
+  createdByName: string;
+  createdAt?: Timestamp;
+}
+
+// ============================================================================
+// Formatting & Domain Helpers
+// ============================================================================
+export const CURRENCY_LABELS: Record<CurrencyCode, string> = {
+  EGP: 'ج.م',
+  SAR: 'ر.س',
+  USD: '$',
+  EUR: '€',
+};
+
+export function formatMoney(amount: number, currency: CurrencyCode = 'EGP'): string {
+  const formatted = new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(amount || 0);
+  return `${formatted} ${CURRENCY_LABELS[currency] || currency}`;
+}
+
+export function todayISO(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+export function addDaysISO(dateStr: string, days: number): string {
+  const base = new Date(`${dateStr}T00:00:00Z`);
+  base.setUTCDate(base.getUTCDate() + days);
+  return base.toISOString().slice(0, 10);
+}
+
+export function getValidityInfo(expiryDate: string, status: QuotationStatus): {
+  label: string;
+  tone: 'emerald' | 'amber' | 'rose' | 'slate';
+  daysLeft: number;
+} {
+  if (status === 'converted') return { label: 'محوّل لأمر بيع', tone: 'emerald', daysLeft: 0 };
+  if (status === 'rejected') return { label: 'مرفوض', tone: 'rose', daysLeft: 0 };
+  const today = new Date(`${todayISO()}T00:00:00Z`).getTime();
+  const exp = new Date(`${expiryDate}T00:00:00Z`).getTime();
+  const diffDays = Math.ceil((exp - today) / (1000 * 60 * 60 * 24));
+  if (diffDays < 0 || status === 'expired') {
+    return { label: `منتهي منذ ${Math.abs(diffDays)} يوم`, tone: 'rose', daysLeft: diffDays };
+  }
+  if (diffDays === 0) {
+    return { label: 'ينتهي اليوم', tone: 'amber', daysLeft: 0 };
+  }
+  if (diffDays <= 5) {
+    return { label: `ينتهي خلال ${diffDays} أيام`, tone: 'amber', daysLeft: diffDays };
+  }
+  return { label: `ساري (${diffDays} يوم)`, tone: 'emerald', daysLeft: diffDays };
+}
+
+export const QUOTATION_STATUS_LABELS: Record<QuotationStatus, string> = {
+  draft: 'مسودة',
+  sent: 'تم إرسال عرض السعر',
+  approved: 'تمت الموافقة',
+  rejected: 'مرفوض',
+  expired: 'منتهي الصلاحية',
+  converted: 'تم التحويل لأمر بيع',
+};
+
+export const DRAWING_STATUS_LABELS: Record<DrawingStatus, string> = {
+  pending: 'قيد التجهيز',
+  sent: 'تم إرسال الرسومات',
+  revision_needed: 'مطلوب تعديل',
+  approved: 'تم اعتماد الرسومات',
+};
+
+export const INSPECTION_RESULT_LABELS: Record<InspectionResult, string> = {
+  pending: 'قيد الفحص',
+  passed: 'مقبول بالكامل',
+  conditional: 'مقبول بشروط',
+  failed: 'مرفوض',
+};
+
+export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
+  bank_transfer: 'تحويل بنكي',
+  cash: 'نقدي',
+  cheque: 'شيك',
+  other: 'أخرى',
+};
+
+export const STAGE_COLOR_CLASSES: Record<StageColor, { dot: string; border: string; text: string; bg: string }> = {
+  blue: { dot: 'bg-blue-600', border: 'border-blue-200', text: 'text-blue-700', bg: 'bg-blue-50' },
+  emerald: { dot: 'bg-emerald-600', border: 'border-emerald-200', text: 'text-emerald-700', bg: 'bg-emerald-50' },
+  amber: { dot: 'bg-amber-600', border: 'border-amber-200', text: 'text-amber-700', bg: 'bg-amber-50' },
+  indigo: { dot: 'bg-indigo-600', border: 'border-indigo-200', text: 'text-indigo-700', bg: 'bg-indigo-50' },
+  rose: { dot: 'bg-rose-600', border: 'border-rose-200', text: 'text-rose-700', bg: 'bg-rose-50' },
+  slate: { dot: 'bg-slate-600', border: 'border-slate-200', text: 'text-slate-700', bg: 'bg-slate-50' },
+  teal: { dot: 'bg-teal-600', border: 'border-teal-200', text: 'text-teal-700', bg: 'bg-teal-50' },
+};
+
+export function hasPerm(
+  member: WorkspaceMember | null,
+  workspaceOwnerId: string | undefined,
+  currentUid: string | undefined,
+  perm: keyof PermissionMatrix
+): boolean {
+  if (!currentUid) return false;
+  if (workspaceOwnerId && currentUid === workspaceOwnerId) return true;
+  if (!member || !member.active) return false;
+  if (member.role === 'admin') return true;
+  return Boolean(member.permissions?.[perm]);
+}

@@ -1,0 +1,437 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile and active workspace preference.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "activeWorkspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "activeWorkspaceId", "createdAt", "updatedAt"]
+    },
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Company sales and engineering operations workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "defaultCurrency": { "type": "string", "enum": ["EGP", "SAR", "USD", "EUR"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "defaultCurrency", "createdAt", "updatedAt"]
+    },
+    "WorkspaceAccess": {
+      "title": "WorkspaceAccess",
+      "description": "Email-based workspace invite and permission assignment record.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "emailLower": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "sales", "engineering", "quality", "finance", "custom"] },
+        "permissions": { "type": "object" },
+        "active": { "type": "boolean" },
+        "invitedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "invitedByName": { "type": "string", "maxLength": 120 },
+        "claimedUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "workspaceOwnerId", "workspaceName", "emailLower", "role", "permissions", "active", "invitedBy", "createdAt", "updatedAt"]
+    },
+    "WorkspaceMember": {
+      "title": "WorkspaceMember",
+      "description": "Active workspace member with role and granular permissions.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "emailLower": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "sales", "engineering", "quality", "finance", "custom"] },
+        "permissions": { "type": "object" },
+        "active": { "type": "boolean" },
+        "accessId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "uid", "email", "emailLower", "role", "permissions", "active", "createdAt", "updatedAt"]
+    },
+    "WorkflowStage": {
+      "title": "WorkflowStage",
+      "description": "Customizable workflow stage for sales order lifecycle tracking.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "order": { "type": "number" },
+        "color": { "type": "string", "enum": ["blue", "emerald", "amber", "indigo", "rose", "slate", "teal"] },
+        "isDefault": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 240 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "name", "order", "color", "isDefault", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Customer": {
+      "title": "Customer",
+      "description": "Customer profile with unique code, assigned sales rep, and balance ledger summary.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[A-Za-z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "salesRepName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "contactPerson": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "email": { "type": "string", "maxLength": 160 },
+        "address": { "type": "string", "maxLength": 240 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "currency": { "type": "string", "enum": ["EGP", "SAR", "USD", "EUR"] },
+        "totalOrdersValue": { "type": "number" },
+        "totalPaid": { "type": "number" },
+        "remainingBalance": { "type": "number" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "code", "name", "salesRepName", "currency", "totalOrdersValue", "totalPaid", "remainingBalance", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Project": {
+      "title": "Project",
+      "description": "Customer project with Attention-To contact and assigned sales representative.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "attentionTo": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "salesRepName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 180 },
+        "status": { "type": "string", "enum": ["active", "completed", "on_hold"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "customerId", "customerCode", "customerName", "name", "attentionTo", "salesRepName", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Quotation": {
+      "title": "Quotation",
+      "description": "Price quotation with creator attribution, version tracking, validity period, and line items.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quoteNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "currentVersion": { "type": "number" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "projectName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "attentionTo": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "salesRepName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "currency": { "type": "string", "enum": ["EGP", "SAR", "USD", "EUR"] },
+        "issueDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "validityDays": { "type": "number" },
+        "expiryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "status": { "type": "string", "enum": ["draft", "sent", "approved", "rejected", "expired", "converted"] },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "lastModificationNote": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "convertedOrderId": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdByEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "quoteNumber", "currentVersion", "customerId", "customerCode", "customerName", "projectName", "attentionTo", "salesRepName", "currency", "issueDate", "validityDays", "expiryDate", "status", "items", "subtotal", "taxRate", "totalAmount", "createdBy", "createdByName", "createdByEmail", "createdAt", "updatedAt"]
+    },
+    "QuotationRevision": {
+      "title": "QuotationRevision",
+      "description": "Immutable historical revision snapshot of a quotation.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quotationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "versionNumber": { "type": "number" },
+        "changeReason": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "validityDays": { "type": "number" },
+        "expiryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "editedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "editedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "editedByEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "quotationId", "versionNumber", "changeReason", "items", "subtotal", "taxRate", "totalAmount", "validityDays", "expiryDate", "editedBy", "editedByName", "editedByEmail", "createdAt"]
+    },
+    "SalesOrder": {
+      "title": "SalesOrder",
+      "description": "Sales order with line items, stage tracking, revision counter, creator attribution, and payment summary.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "currentVersion": { "type": "number" },
+        "quotationId": { "type": "string", "maxLength": 128 },
+        "quotationNumber": { "type": "string", "maxLength": 40 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerCode": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "projectId": { "type": "string", "maxLength": 128 },
+        "projectName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "attentionTo": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "salesRepName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "stageId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stageName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "currency": { "type": "string", "enum": ["EGP", "SAR", "USD", "EUR"] },
+        "orderDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "deliveryDate": { "type": "string", "maxLength": 10 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "remainingAmount": { "type": "number" },
+        "lastModificationNote": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdByEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "orderNumber", "currentVersion", "customerId", "customerCode", "customerName", "projectName", "attentionTo", "salesRepName", "stageId", "stageName", "currency", "orderDate", "items", "subtotal", "taxRate", "totalAmount", "paidAmount", "remainingAmount", "createdBy", "createdByName", "createdByEmail", "createdAt", "updatedAt"]
+    },
+    "SalesOrderRevision": {
+      "title": "SalesOrderRevision",
+      "description": "Historical revision snapshot of a sales order.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "versionNumber": { "type": "number" },
+        "changeNote": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "taxRate": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "editedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "editedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "editedByEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "orderId", "versionNumber", "changeNote", "items", "subtotal", "taxRate", "totalAmount", "editedBy", "editedByName", "editedByEmail", "createdAt"]
+    },
+    "EngineeringDrawing": {
+      "title": "EngineeringDrawing",
+      "description": "Sent and approved engineering drawing linked directly to a single quotation or sales order line item with revision history.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quotationId": { "type": "string", "maxLength": 128 },
+        "quoteNumber": { "type": "string", "maxLength": 40 },
+        "salesOrderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "lineItemId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lineItemDescription": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "projectName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "drawingCode": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "currentVersion": { "type": "number" },
+        "revision": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["pending", "sent", "revision_needed", "approved"] },
+        "sentDate": { "type": "string", "maxLength": 10 },
+        "approvedDate": { "type": "string", "maxLength": 10 },
+        "approvedBy": { "type": "string", "maxLength": 120 },
+        "fileUrl": { "type": "string", "maxLength": 500 },
+        "lastModificationNote": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdByEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "lineItemId", "lineItemDescription", "customerId", "customerName", "projectName", "drawingCode", "title", "currentVersion", "revision", "status", "createdBy", "createdByName", "createdByEmail", "createdAt", "updatedAt"]
+    },
+    "DrawingRevision": {
+      "title": "DrawingRevision",
+      "description": "Historical revision snapshot of an engineering drawing.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "drawingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "versionNumber": { "type": "number" },
+        "revisionLabel": { "type": "string", "minLength": 1, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["pending", "sent", "revision_needed", "approved"] },
+        "sentDate": { "type": "string", "maxLength": 10 },
+        "approvedDate": { "type": "string", "maxLength": 10 },
+        "fileUrl": { "type": "string", "maxLength": 500 },
+        "changeNote": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "editedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "editedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "editedByEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "drawingId", "versionNumber", "revisionLabel", "status", "changeNote", "editedBy", "editedByName", "editedByEmail", "createdAt"]
+    },
+    "InspectionReport": {
+      "title": "InspectionReport",
+      "description": "Quality inspection report with versions and checklist items linked to a sales order.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salesOrderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "projectName": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "reportNumber": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "currentVersion": { "type": "number" },
+        "inspectorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "inspectionDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "result": { "type": "string", "enum": ["pending", "passed", "conditional", "failed"] },
+        "checklistItems": { "type": "array" },
+        "attachmentUrl": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdByEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "salesOrderId", "orderNumber", "customerId", "customerName", "projectName", "reportNumber", "currentVersion", "inspectorName", "inspectionDate", "result", "checklistItems", "createdBy", "createdByName", "createdByEmail", "createdAt", "updatedAt"]
+    },
+    "InspectionRevision": {
+      "title": "InspectionRevision",
+      "description": "Historical revision snapshot of an inspection report.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "versionNumber": { "type": "number" },
+        "changeNote": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "result": { "type": "string", "enum": ["pending", "passed", "conditional", "failed"] },
+        "checklistItems": { "type": "array" },
+        "inspectorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "editedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "editedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "editedByEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "reportId", "versionNumber", "changeNote", "result", "checklistItems", "inspectorName", "editedBy", "editedByName", "editedByEmail", "createdAt"]
+    },
+    "CustomerPayment": {
+      "title": "CustomerPayment",
+      "description": "Customer payment record updating customer and order balances.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "salesOrderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["EGP", "SAR", "USD", "EUR"] },
+        "paymentDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "method": { "type": "string", "enum": ["bank_transfer", "cash", "cheque", "other"] },
+        "reference": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "customerId", "amount", "currency", "paymentDate", "method", "createdBy", "createdByName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles isolated by UID."
+    },
+    "/workspaceAccess/{accessId}": {
+      "schema": { "$ref": "#/entities/WorkspaceAccess" },
+      "description": "Email-based workspace invites and custom permissions."
+    },
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Workspace root document."
+    },
+    "/workspaces/{workspaceId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/WorkspaceMember" },
+      "description": "Active workspace members and granular permissions."
+    },
+    "/workspaces/{workspaceId}/workflowStages/{stageId}": {
+      "schema": { "$ref": "#/entities/WorkflowStage" },
+      "description": "Customizable workflow stages."
+    },
+    "/workspaces/{workspaceId}/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/Customer" },
+      "description": "Customers with code, sales rep, and balance summary."
+    },
+    "/workspaces/{workspaceId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Customer projects with attentionTo and sales rep."
+    },
+    "/workspaces/{workspaceId}/quotations/{quotationId}": {
+      "schema": { "$ref": "#/entities/Quotation" },
+      "description": "Quotations with creator attribution, validity period, and version counter."
+    },
+    "/workspaces/{workspaceId}/quotations/{quotationId}/revisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/QuotationRevision" },
+      "description": "Quotation revision history snapshots."
+    },
+    "/workspaces/{workspaceId}/salesOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/SalesOrder" },
+      "description": "Sales orders with quantities, prices, creator attribution, and stage."
+    },
+    "/workspaces/{workspaceId}/salesOrders/{orderId}/revisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/SalesOrderRevision" },
+      "description": "Sales order revision history snapshots."
+    },
+    "/workspaces/{workspaceId}/drawings/{drawingId}": {
+      "schema": { "$ref": "#/entities/EngineeringDrawing" },
+      "description": "Engineering drawings sent and approved per sales order."
+    },
+    "/workspaces/{workspaceId}/drawings/{drawingId}/revisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/DrawingRevision" },
+      "description": "Engineering drawing revision history snapshots."
+    },
+    "/workspaces/{workspaceId}/inspectionReports/{reportId}": {
+      "schema": { "$ref": "#/entities/InspectionReport" },
+      "description": "Inspection reports linked to sales orders."
+    },
+    "/workspaces/{workspaceId}/inspectionReports/{reportId}/revisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/InspectionRevision" },
+      "description": "Inspection report revision history snapshots."
+    },
+    "/workspaces/{workspaceId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/CustomerPayment" },
+      "description": "Customer payments and balance ledger."
+    }
+  }
+}
