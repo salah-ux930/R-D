@@ -16,7 +16,10 @@ service cloud.firestore {
     }
 
     function isEmailVerified() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return request.auth != null && (
+        request.auth.token.firebase.sign_in_provider == 'password' ||
+        request.auth.token.email_verified == true
+      );
     }
 
     function incoming() {
@@ -154,22 +157,24 @@ service cloud.firestore {
 
     function isValidWorkspace(data) {
       return data.keys().hasAll(['ownerId', 'name', 'defaultCurrency', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['ownerId', 'name', 'companyName', 'defaultCurrency', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'name', 'companyName', 'defaultCurrency', 'printSettings', 'createdAt', 'updatedAt']) &&
         isValidId(data.ownerId) &&
         isStr(data.name, 1, 120) &&
         (!('companyName' in data) || isStr(data.companyName, 0, 120)) &&
         isValidCurrency(data.defaultCurrency) &&
+        (!('printSettings' in data) || data.printSettings is map) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
     function isValidWorkspaceAccess(data) {
       return data.keys().hasAll(['workspaceId', 'workspaceOwnerId', 'workspaceName', 'emailLower', 'role', 'permissions', 'active', 'invitedBy', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['workspaceId', 'workspaceOwnerId', 'workspaceName', 'emailLower', 'displayName', 'role', 'permissions', 'active', 'invitedBy', 'invitedByName', 'claimedUid', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'workspaceOwnerId', 'workspaceName', 'emailLower', 'username', 'displayName', 'role', 'permissions', 'active', 'invitedBy', 'invitedByName', 'claimedUid', 'createdAt', 'updatedAt']) &&
         isValidId(data.workspaceId) &&
         isValidId(data.workspaceOwnerId) &&
         isStr(data.workspaceName, 1, 120) &&
         isStr(data.emailLower, 3, 160) &&
+        (!('username' in data) || isStr(data.username, 0, 60)) &&
         (!('displayName' in data) || isStr(data.displayName, 0, 120)) &&
         isValidRole(data.role) &&
         isValidPermissionsMap(data.permissions) &&
@@ -183,11 +188,12 @@ service cloud.firestore {
 
     function isValidMember(data, workspaceId) {
       return data.keys().hasAll(['workspaceId', 'uid', 'email', 'emailLower', 'role', 'permissions', 'active', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['workspaceId', 'uid', 'email', 'emailLower', 'displayName', 'role', 'permissions', 'active', 'accessId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'uid', 'email', 'emailLower', 'username', 'displayName', 'role', 'permissions', 'active', 'accessId', 'createdAt', 'updatedAt']) &&
         data.workspaceId == workspaceId &&
         isValidId(data.uid) &&
         isStr(data.email, 3, 160) &&
         isStr(data.emailLower, 3, 160) &&
+        (!('username' in data) || isStr(data.username, 0, 60)) &&
         (!('displayName' in data) || isStr(data.displayName, 0, 120)) &&
         isValidRole(data.role) &&
         isValidPermissionsMap(data.permissions) &&
@@ -264,13 +270,16 @@ service cloud.firestore {
 
     function isValidQuotation(data, workspaceId) {
       return data.keys().hasAll(['workspaceId', 'quoteNumber', 'currentVersion', 'customerId', 'customerCode', 'customerName', 'projectName', 'attentionTo', 'salesRepName', 'currency', 'issueDate', 'validityDays', 'expiryDate', 'status', 'items', 'subtotal', 'taxRate', 'totalAmount', 'createdBy', 'createdByName', 'createdByEmail', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['workspaceId', 'quoteNumber', 'currentVersion', 'customerId', 'customerCode', 'customerName', 'projectId', 'projectName', 'attentionTo', 'salesRepName', 'currency', 'issueDate', 'validityDays', 'expiryDate', 'status', 'items', 'subtotal', 'taxRate', 'totalAmount', 'lastModificationNote', 'notes', 'convertedOrderId', 'createdBy', 'createdByName', 'createdByEmail', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'quoteNumber', 'currentVersion', 'customerId', 'customerCode', 'customerName', 'customerPhone', 'customerFax', 'customerEmail', 'projectId', 'projectName', 'attentionTo', 'salesRepName', 'currency', 'issueDate', 'validityDays', 'expiryDate', 'status', 'items', 'subtotal', 'taxRate', 'totalAmount', 'generalTerms', 'lastModificationNote', 'notes', 'convertedOrderId', 'createdBy', 'createdByName', 'createdByEmail', 'createdAt', 'updatedAt']) &&
         data.workspaceId == workspaceId &&
         isStr(data.quoteNumber, 1, 40) &&
         data.currentVersion is int && data.currentVersion >= 1 && data.currentVersion <= 1000 &&
         isValidId(data.customerId) &&
         isStr(data.customerCode, 1, 40) &&
         isStr(data.customerName, 1, 160) &&
+        (!('customerPhone' in data) || isStr(data.customerPhone, 0, 40)) &&
+        (!('customerFax' in data) || isStr(data.customerFax, 0, 40)) &&
+        (!('customerEmail' in data) || isStr(data.customerEmail, 0, 160)) &&
         (!('projectId' in data) || isStr(data.projectId, 0, 128)) &&
         isStr(data.projectName, 1, 180) &&
         isStr(data.attentionTo, 1, 120) &&
@@ -284,6 +293,7 @@ service cloud.firestore {
         data.subtotal is number && data.subtotal >= 0 &&
         data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100 &&
         data.totalAmount is number && data.totalAmount >= 0 &&
+        (!('generalTerms' in data) || (data.generalTerms is list && data.generalTerms.size() <= 25)) &&
         (!('lastModificationNote' in data) || isStr(data.lastModificationNote, 0, 500)) &&
         (!('notes' in data) || isStr(data.notes, 0, 1000)) &&
         (!('convertedOrderId' in data) || isStr(data.convertedOrderId, 0, 128)) &&
@@ -315,7 +325,7 @@ service cloud.firestore {
 
     function isValidSalesOrder(data, workspaceId) {
       return data.keys().hasAll(['workspaceId', 'orderNumber', 'currentVersion', 'customerId', 'customerCode', 'customerName', 'projectName', 'attentionTo', 'salesRepName', 'stageId', 'stageName', 'currency', 'orderDate', 'items', 'subtotal', 'taxRate', 'totalAmount', 'paidAmount', 'remainingAmount', 'createdBy', 'createdByName', 'createdByEmail', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['workspaceId', 'orderNumber', 'currentVersion', 'quotationId', 'quotationNumber', 'customerId', 'customerCode', 'customerName', 'projectId', 'projectName', 'attentionTo', 'salesRepName', 'stageId', 'stageName', 'currency', 'orderDate', 'deliveryDate', 'items', 'subtotal', 'taxRate', 'totalAmount', 'paidAmount', 'remainingAmount', 'lastModificationNote', 'notes', 'createdBy', 'createdByName', 'createdByEmail', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'orderNumber', 'currentVersion', 'quotationId', 'quotationNumber', 'customerId', 'customerCode', 'customerName', 'projectId', 'projectName', 'attentionTo', 'salesRepName', 'stageId', 'stageName', 'currency', 'orderDate', 'deliveryDate', 'deliveryLocation', 'deliveryNote', 'items', 'subtotal', 'taxRate', 'totalAmount', 'paidAmount', 'remainingAmount', 'lastModificationNote', 'notes', 'createdBy', 'createdByName', 'createdByEmail', 'createdAt', 'updatedAt']) &&
         data.workspaceId == workspaceId &&
         isStr(data.orderNumber, 1, 40) &&
         data.currentVersion is int && data.currentVersion >= 1 && data.currentVersion <= 1000 &&
@@ -333,6 +343,8 @@ service cloud.firestore {
         isValidCurrency(data.currency) &&
         isValidDateStr(data.orderDate) &&
         (!('deliveryDate' in data) || isValidOptionalDateStr(data.deliveryDate)) &&
+        (!('deliveryLocation' in data) || isStr(data.deliveryLocation, 0, 180)) &&
+        (!('deliveryNote' in data) || isStr(data.deliveryNote, 0, 240)) &&
         isValidLineItemsList(data.items) &&
         data.subtotal is number && data.subtotal >= 0 &&
         data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 100 &&
@@ -555,12 +567,12 @@ service cloud.firestore {
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
-      allow update: if isValidId(workspaceId) && (isWorkspaceOwner(workspaceId) || isAdmin()) &&
+      allow update: if isValidId(workspaceId) && (isWorkspaceOwner(workspaceId) || hasPerm(workspaceId, 'canManageUsers') || isAdmin()) &&
         isValidWorkspace(incoming()) &&
         incoming().ownerId == existing().ownerId &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'defaultCurrency', 'updatedAt']));
+        (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'defaultCurrency', 'printSettings', 'updatedAt']));
       allow delete: if isValidId(workspaceId) && isAdmin();
 
       // Workspace Members
@@ -688,13 +700,19 @@ service cloud.firestore {
             (
               existing().status != 'converted' && (
                 (
-                  hasPerm(workspaceId, 'canApproveQuotes') &&
+                  (
+                    hasPerm(workspaceId, 'canApproveQuotes') ||
+                    (hasPerm(workspaceId, 'canCreateEditOrders') && incoming().status == 'converted')
+                  ) &&
                   incoming().diff(existing()).affectedKeys().hasOnly(['status', 'convertedOrderId', 'updatedAt'])
                 ) ||
                 (
                   hasPerm(workspaceId, 'canCreateEditQuotes') &&
-                  incoming().status in ['draft', 'sent', 'expired'] &&
-                  incoming().diff(existing()).affectedKeys().hasOnly(['currentVersion', 'projectId', 'projectName', 'attentionTo', 'salesRepName', 'currency', 'issueDate', 'validityDays', 'expiryDate', 'status', 'items', 'subtotal', 'taxRate', 'totalAmount', 'lastModificationNote', 'notes', 'updatedAt'])
+                  (
+                    incoming().status in ['draft', 'sent', 'expired'] ||
+                    (hasPerm(workspaceId, 'canApproveQuotes') && incoming().status == 'approved')
+                  ) &&
+                  incoming().diff(existing()).affectedKeys().hasOnly(['currentVersion', 'customerPhone', 'customerFax', 'customerEmail', 'projectId', 'projectName', 'attentionTo', 'salesRepName', 'currency', 'issueDate', 'validityDays', 'expiryDate', 'status', 'items', 'subtotal', 'taxRate', 'totalAmount', 'generalTerms', 'lastModificationNote', 'notes', 'updatedAt'])
                 )
               )
             )
@@ -745,7 +763,7 @@ service cloud.firestore {
             ) ||
             (
               hasPerm(workspaceId, 'canCreateEditOrders') &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['currentVersion', 'projectId', 'projectName', 'attentionTo', 'salesRepName', 'currency', 'deliveryDate', 'items', 'subtotal', 'taxRate', 'totalAmount', 'remainingAmount', 'lastModificationNote', 'notes', 'updatedAt'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['currentVersion', 'projectId', 'projectName', 'attentionTo', 'salesRepName', 'currency', 'deliveryDate', 'deliveryLocation', 'deliveryNote', 'items', 'subtotal', 'taxRate', 'totalAmount', 'remainingAmount', 'lastModificationNote', 'notes', 'updatedAt'])
             )
           );
         allow delete: if isValidId(workspaceId) && isValidId(orderId) && hasPerm(workspaceId, 'canDeleteRecords');

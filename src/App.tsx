@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
-import { CheckCircle2 } from 'lucide-react';
+import { onAuthStateChanged, signOut, updatePassword, type User } from 'firebase/auth';
+import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { CheckCircle2, KeyRound, X } from 'lucide-react';
 import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
 import { bootstrapWorkspaceForUser, seedSampleOperationalData } from './lib/erpService';
 import {
+  formatLoginHandle,
   hasPerm,
   type Customer,
   type CustomerPayment,
@@ -44,6 +45,11 @@ function AppShell() {
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [showStagesModal, setShowStagesModal] = useState(false);
+  const [showPasswordModal, setShowPasswordModal] = useState(false);
+  const [newPwd, setNewPwd] = useState('');
+  const [confirmPwd, setConfirmPwd] = useState('');
+  const [pwdError, setPwdError] = useState<string | null>(null);
+  const [pwdSaving, setPwdSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Domain Collections State
@@ -120,7 +126,18 @@ function AppShell() {
       );
     };
 
+    const unsubWs = onSnapshot(
+      doc(db, 'workspaces', wsId),
+      (snap) => {
+        if (snap.exists()) {
+          setWorkspace({ id: snap.id, ...(snap.data() as Omit<Workspace, 'id'>) });
+        }
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `workspaces/${wsId}`)
+    );
+
     const unsubs = [
+      unsubWs,
       subscribeCol<WorkflowStage>('workflowStages', setStages, (a, b) => a.order - b.order),
       subscribeCol<Customer>('customers', setCustomers, (a, b) => a.name.localeCompare(b.name, 'ar')),
       subscribeCol<Project>('projects', setProjects),
@@ -194,7 +211,7 @@ function AppShell() {
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
           <h2 className="text-lg font-bold text-slate-900">الحساب موقوف مؤقتاً</h2>
           <p className="text-xs text-slate-600 leading-relaxed">
-            تم إيقاف صلاحية دخول هذا الحساب ({user.email}) من قبل مدير النظام في مساحة العمل.
+            تم إيقاف صلاحية دخول هذا الحساب ({formatLoginHandle(user.email, member.username)}) من قبل مدير النظام في مساحة العمل.
           </p>
           <button
             type="button"
@@ -219,6 +236,37 @@ function AppShell() {
   const canRecordPayments = hasPerm(member, workspace.ownerId, user.uid, 'canRecordPayments');
   const canDelete = hasPerm(member, workspace.ownerId, user.uid, 'canDeleteRecords');
   const canChangeStage = canCreateEditOrders || canManageDrawings || canManageInspections;
+  const canChangePassword = user.providerData.some((p) => p.providerId === 'password');
+
+  const handlePasswordChangeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdError(null);
+    if (newPwd.length < 6) {
+      setPwdError('يجب أن تتكون كلمة المرور الجديدة من 6 أحرف أو أرقام على الأقل.');
+      return;
+    }
+    if (newPwd !== confirmPwd) {
+      setPwdError('تأكيد كلمة المرور غير متطابق.');
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      await updatePassword(user, newPwd);
+      setShowPasswordModal(false);
+      setNewPwd('');
+      setConfirmPwd('');
+      notify('تم تحديث كلمة المرور بنجاح');
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/requires-recent-login') {
+        setPwdError('لأسباب أمنية، يرجى تسجيل الخروج والدخول مجدداً قبل تغيير كلمة المرور.');
+      } else {
+        setPwdError(err instanceof Error ? err.message : 'تعذر تحديث كلمة المرور.');
+      }
+    } finally {
+      setPwdSaving(false);
+    }
+  };
 
   const openCustomer = (cid: string) => {
     setSelectedCustomerId(cid);
@@ -249,6 +297,13 @@ function AppShell() {
         workspace={workspace}
         member={member}
         userEmail={user.email || ''}
+        canChangePassword={canChangePassword}
+        onOpenPasswordChange={() => {
+          setNewPwd('');
+          setConfirmPwd('');
+          setPwdError(null);
+          setShowPasswordModal(true);
+        }}
         onSignOut={() => signOut(auth)}
         counts={{
           customers: customers.length,
@@ -316,6 +371,7 @@ function AppShell() {
           {activeSection === 'quotations' && (
             <QuotationsView
               workspaceId={workspace.id}
+              workspace={workspace}
               user={user}
               quotations={quotations}
               customers={customers}
@@ -327,6 +383,7 @@ function AppShell() {
               canApproveQuotes={canApproveQuotes}
               canCreateEditOrders={canCreateEditOrders}
               canManageDrawings={canManageDrawings}
+              canManagePrintSettings={canManageUsers}
               canDelete={canDelete}
               onOpenCustomer={openCustomer}
               onOpenOrder={openOrder}
@@ -337,6 +394,7 @@ function AppShell() {
           {activeSection === 'orders' && (
             <SalesOrdersView
               workspaceId={workspace.id}
+              workspace={workspace}
               user={user}
               orders={orders}
               stages={stages}
@@ -351,6 +409,7 @@ function AppShell() {
               canChangeStage={canChangeStage}
               canManageStages={canManageStages}
               canManageDrawings={canManageDrawings}
+              canManagePrintSettings={canManageUsers}
               canDelete={canDelete}
               onOpenStagesManager={() => setShowStagesModal(true)}
               onOpenCustomer={openCustomer}
@@ -409,6 +468,73 @@ function AppShell() {
           onClose={() => setShowStagesModal(false)}
           onNotify={notify}
         />
+      )}
+
+      {showPasswordModal && (
+        <div className="no-print fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-xl max-w-md w-full overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-blue-700" />
+                <h3 className="text-sm font-bold text-slate-900">تغيير كلمة المرور</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPasswordModal(false)}
+                className="p-1.5 text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <form onSubmit={handlePasswordChangeSubmit} className="p-6 space-y-4 text-xs">
+              {pwdError && (
+                <p className="text-rose-700 bg-rose-50 p-3 rounded-lg border border-rose-200">
+                  {pwdError}
+                </p>
+              )}
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">كلمة المرور الجديدة *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  dir="ltr"
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">تأكيد كلمة المرور الجديدة *</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  dir="ltr"
+                  value={confirmPwd}
+                  onChange={(e) => setConfirmPwd(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-blue-600"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPasswordModal(false)}
+                  className="px-4 py-2 font-medium text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={pwdSaving}
+                  className="px-4 py-2 font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+                >
+                  {pwdSaving ? 'جاري التحديث...' : 'حفظ كلمة المرور'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {toast && (

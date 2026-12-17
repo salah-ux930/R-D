@@ -1,5 +1,10 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getApps, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  GoogleAuthProvider,
+  signOut,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
@@ -7,6 +12,18 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+export async function provisionSecondaryUser(email: string, password: string): Promise<string> {
+  const existingApp = getApps().find((a) => a.name === 'admin-provisioner');
+  const secApp = existingApp || initializeApp(firebaseConfig, 'admin-provisioner');
+  const secAuth = getAuth(secApp);
+  try {
+    const cred = await createUserWithEmailAndPassword(secAuth, email, password);
+    return cred.user.uid;
+  } finally {
+    await signOut(secAuth).catch(() => {});
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

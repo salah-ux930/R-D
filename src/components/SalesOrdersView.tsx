@@ -2,12 +2,14 @@ import { useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ClipboardCheck,
+  FileText,
   GitBranch,
   History,
   Kanban,
   Pencil,
   PenTool,
   Plus,
+  Printer,
   ShoppingBag,
   Table2,
   Trash2,
@@ -29,7 +31,9 @@ import {
   type Project,
   type SalesOrder,
   type SalesOrderRevision,
+  type TechnicalOffer,
   type WorkflowStage,
+  type Workspace,
 } from '../types/erp';
 import {
   createOrderRevision,
@@ -40,9 +44,12 @@ import {
 } from '../lib/erpService';
 import type { NavSection } from './Sidebar';
 import { LineItemDrawingIndicator, QuickDrawingModal } from './QuickDrawingModal';
+import { TechnicalOfferModal } from './TechnicalOfferModal';
+import { SalesOrderPrintModal } from './SalesOrderPrintModal';
 
 interface SalesOrdersViewProps {
   workspaceId: string;
+  workspace: Workspace;
   user: User;
   orders: SalesOrder[];
   stages: WorkflowStage[];
@@ -57,6 +64,7 @@ interface SalesOrdersViewProps {
   canChangeStage: boolean;
   canManageStages: boolean;
   canManageDrawings: boolean;
+  canManagePrintSettings: boolean;
   canDelete: boolean;
   onOpenStagesManager: () => void;
   onOpenCustomer: (customerId: string) => void;
@@ -66,6 +74,7 @@ interface SalesOrdersViewProps {
 
 export function SalesOrdersView({
   workspaceId,
+  workspace,
   user,
   orders,
   stages,
@@ -80,6 +89,7 @@ export function SalesOrdersView({
   canChangeStage,
   canManageStages,
   canManageDrawings,
+  canManagePrintSettings,
   canDelete,
   onOpenStagesManager,
   onOpenCustomer,
@@ -94,6 +104,7 @@ export function SalesOrdersView({
     lineItem: LineItem;
     drawingId: string | null;
   } | null>(null);
+  const [printOrder, setPrintOrder] = useState<SalesOrder | null>(null);
 
   const [showEditor, setShowEditor] = useState(false);
   const [revisingOrder, setRevisingOrder] = useState<SalesOrder | null>(null);
@@ -111,10 +122,13 @@ export function SalesOrdersView({
   const [currency, setCurrency] = useState<CurrencyCode>('EGP');
   const [orderDate, setOrderDate] = useState(todayISO());
   const [deliveryDate, setDeliveryDate] = useState(addDaysISO(todayISO(), 21));
+  const [deliveryLocation, setDeliveryLocation] = useState('');
+  const [deliveryNote, setDeliveryNote] = useState('');
   const [taxRate, setTaxRate] = useState(14);
   const [items, setItems] = useState<LineItem[]>([
-    { id: 'item_1', description: '', unit: 'وحدة', quantity: 1, unitPrice: 0, total: 0 },
+    { id: 'item_1', itemCode: '', description: '', unit: 'عدد', quantity: 1, unitPrice: 0, total: 0 },
   ]);
+  const [techOfferTargetIdx, setTechOfferTargetIdx] = useState<number | null>(null);
   const [changeNote, setChangeNote] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -178,8 +192,10 @@ export function SalesOrdersView({
     setStageId(sortedStages[0]?.id || '');
     setOrderDate(todayISO());
     setDeliveryDate(addDaysISO(todayISO(), 21));
+    setDeliveryLocation('مصنع ميريكو');
+    setDeliveryNote('');
     setTaxRate(14);
-    setItems([{ id: 'item_1', description: '', unit: 'وحدة', quantity: 1, unitPrice: 0, total: 0 }]);
+    setItems([{ id: 'item_1', itemCode: '', description: '', unit: 'عدد', quantity: 1, unitPrice: 0, total: 0 }]);
     setChangeNote('');
     setNotes('');
     setError(null);
@@ -198,6 +214,8 @@ export function SalesOrdersView({
     setCurrency(o.currency);
     setOrderDate(o.orderDate);
     setDeliveryDate(o.deliveryDate || '');
+    setDeliveryLocation(o.deliveryLocation || '');
+    setDeliveryNote(o.deliveryNote || '');
     setTaxRate(o.taxRate);
     setItems(o.items.map((it) => ({ ...it })));
     setChangeNote('');
@@ -222,13 +240,19 @@ export function SalesOrdersView({
       ...prev,
       {
         id: `item_${Date.now()}_${prev.length + 1}`,
+        itemCode: '',
         description: '',
-        unit: 'وحدة',
+        unit: 'عدد',
         quantity: 1,
         unitPrice: 0,
         total: 0,
       },
     ]);
+  };
+
+  const removeItemRow = (idx: number) => {
+    if (items.length <= 1) return;
+    setItems((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const handleSaveOrder = async (e: React.FormEvent) => {
@@ -259,6 +283,8 @@ export function SalesOrdersView({
           salesRepName,
           currency,
           deliveryDate,
+          deliveryLocation,
+          deliveryNote,
           items,
           taxRate,
           changeNote,
@@ -277,6 +303,8 @@ export function SalesOrdersView({
           currency,
           orderDate,
           deliveryDate,
+          deliveryLocation,
+          deliveryNote,
           items,
           taxRate,
           notes,
@@ -322,7 +350,8 @@ export function SalesOrdersView({
   const totalPreview = subtotalPreview * (1 + (Number(taxRate) || 0) / 100);
 
   return (
-    <div className="space-y-4">
+    <>
+      <div className={printOrder ? 'no-print space-y-4' : 'space-y-4'}>
       {/* Toolbar */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -487,6 +516,14 @@ export function SalesOrdersView({
                             className="px-2.5 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded cursor-pointer whitespace-nowrap"
                           >
                             التفاصيل
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPrintOrder(o)}
+                            className="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded cursor-pointer"
+                            title="معاينة وطباعة أمر البيع"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
                           </button>
                           {canCreateEditOrders && (
                             <button
@@ -706,21 +743,46 @@ export function SalesOrdersView({
                 ))}
               </div>
 
-              {canCreateEditOrders && (
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => openReviseModal(selectedOrder)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
+                  onClick={() => setPrintOrder(selectedOrder)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 cursor-pointer"
                 >
-                  <Pencil className="w-3.5 h-3.5" />
-                  <span>تعديل وإصدار V{selectedOrder.currentVersion + 1}</span>
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>طباعة أمر البيع</span>
                 </button>
-              )}
+                {canCreateEditOrders && (
+                  <button
+                    type="button"
+                    onClick={() => openReviseModal(selectedOrder)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-50 rounded-lg cursor-pointer"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                    <span>تعديل وإصدار V{selectedOrder.currentVersion + 1}</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="p-6 overflow-y-auto flex-1">
               {detailTab === 'items' && (
                 <div className="space-y-4">
+                  {(selectedOrder.deliveryLocation || selectedOrder.deliveryNote || selectedOrder.deliveryDate) && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs bg-slate-50 border border-slate-200 rounded-lg px-4 py-2.5">
+                      <div>
+                        <span className="text-slate-500">مكان التسليم: </span>
+                        <strong className="text-slate-900">{selectedOrder.deliveryLocation || '—'}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">ميعاد / ملاحظة التسليم: </span>
+                        <strong className="text-rose-700">
+                          {selectedOrder.deliveryNote || selectedOrder.deliveryDate || '—'}
+                        </strong>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="border border-slate-200 rounded-lg overflow-x-auto">
                     <table className="w-full text-right text-xs">
                       <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
@@ -740,7 +802,21 @@ export function SalesOrdersView({
                           );
                           return (
                             <tr key={it.id} className="hover:bg-slate-50/70">
-                              <td className="py-2.5 px-3 font-medium text-slate-900">{it.description}</td>
+                              <td className="py-2.5 px-3 font-medium text-slate-900">
+                                <div>{it.description}</div>
+                                <div className="flex flex-wrap items-center gap-2 mt-1">
+                                  {it.itemCode && (
+                                    <span className="font-mono text-[10.5px] bg-slate-900 text-white px-1.5 py-0.5 rounded">
+                                      {it.itemCode}
+                                    </span>
+                                  )}
+                                  {it.technicalOffer && (
+                                    <span className="text-[10.5px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                                      ✓ عرض فني مرفق
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
                               <td className="py-2.5 px-3 text-slate-600">{it.unit}</td>
                               <td className="py-2.5 px-3 font-mono tabular-nums">{it.quantity}</td>
                               <td className="py-2.5 px-3 font-mono tabular-nums">
@@ -1079,10 +1155,42 @@ export function SalesOrdersView({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">تاريخ التسليم المستهدف</label>
+                  <input
+                    type="date"
+                    value={deliveryDate}
+                    onChange={(e) => setDeliveryDate(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">مكان التسليم</label>
+                  <input
+                    type="text"
+                    value={deliveryLocation}
+                    onChange={(e) => setDeliveryLocation(e.target.value)}
+                    placeholder="مثال: مصنع ميريكو"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">ملاحظة / جدول ميعاد التسليم</label>
+                  <input
+                    type="text"
+                    value={deliveryNote}
+                    onChange={(e) => setDeliveryNote(e.target.value)}
+                    placeholder="مثال: تسلم عينة من الأعمدة الأحد (21/12/2026)"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                  />
+                </div>
+              </div>
+
               {/* Line items */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-semibold text-slate-800">الكميات والأسعار</label>
+                  <label className="text-xs font-semibold text-slate-800">البنود والأكواد والأسعار</label>
                   <button
                     type="button"
                     onClick={addItemRow}
@@ -1096,16 +1204,29 @@ export function SalesOrdersView({
                   <table className="w-full text-right text-xs">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                       <tr>
+                        <th className="py-2 px-2 w-28">كود الصنف</th>
                         <th className="py-2 px-3">البند</th>
-                        <th className="py-2 px-3 w-24">الوحدة</th>
-                        <th className="py-2 px-3 w-24">الكمية</th>
-                        <th className="py-2 px-3 w-32">السعر</th>
-                        <th className="py-2 px-3 w-32 text-left">الإجمالي</th>
+                        <th className="py-2 px-2 w-20">الوحدة</th>
+                        <th className="py-2 px-2 w-20">الكمية</th>
+                        <th className="py-2 px-2 w-28">السعر</th>
+                        <th className="py-2 px-2 w-28 text-left">الإجمالي</th>
+                        <th className="py-2 px-2 w-32 text-center">العرض الفني</th>
+                        <th className="py-2 px-2 w-9"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {items.map((row, idx) => (
                         <tr key={row.id}>
+                          <td className="p-2">
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={row.itemCode || ''}
+                              onChange={(e) => updateItemRow(idx, { itemCode: e.target.value })}
+                              placeholder="01-10002"
+                              className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded font-mono"
+                            />
+                          </td>
                           <td className="p-2">
                             <input
                               type="text"
@@ -1119,7 +1240,7 @@ export function SalesOrdersView({
                               type="text"
                               value={row.unit}
                               onChange={(e) => updateItemRow(idx, { unit: e.target.value })}
-                              className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded"
+                              className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded"
                             />
                           </td>
                           <td className="p-2">
@@ -1129,7 +1250,7 @@ export function SalesOrdersView({
                               step="0.01"
                               value={row.quantity}
                               onChange={(e) => updateItemRow(idx, { quantity: Number(e.target.value) })}
-                              className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded font-mono tabular-nums"
+                              className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded font-mono tabular-nums"
                             />
                           </td>
                           <td className="p-2">
@@ -1139,11 +1260,36 @@ export function SalesOrdersView({
                               step="0.01"
                               value={row.unitPrice}
                               onChange={(e) => updateItemRow(idx, { unitPrice: Number(e.target.value) })}
-                              className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded font-mono tabular-nums"
+                              className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded font-mono tabular-nums"
                             />
                           </td>
                           <td className="p-2 font-mono font-semibold text-left tabular-nums">
                             {formatMoney(row.total, currency)}
+                          </td>
+                          <td className="p-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => setTechOfferTargetIdx(idx)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded border cursor-pointer whitespace-nowrap ${
+                                row.technicalOffer
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                              }`}
+                            >
+                              <FileText className="w-3 h-3" />
+                              <span>{row.technicalOffer ? 'عرض فني ✓' : '+ عرض فني'}</span>
+                            </button>
+                          </td>
+                          <td className="p-2 text-center">
+                            {items.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => removeItemRow(idx)}
+                                className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -1219,6 +1365,29 @@ export function SalesOrdersView({
           onNotify={onNotify}
         />
       )}
-    </div>
+
+      {techOfferTargetIdx !== null && items[techOfferTargetIdx] && (
+        <TechnicalOfferModal
+          lineItem={items[techOfferTargetIdx]}
+          onSave={(offer: TechnicalOffer | undefined) => {
+            updateItemRow(techOfferTargetIdx, { technicalOffer: offer });
+            setTechOfferTargetIdx(null);
+          }}
+          onClose={() => setTechOfferTargetIdx(null)}
+        />
+      )}
+      </div>
+
+      {printOrder && (
+        <SalesOrderPrintModal
+          order={printOrder}
+          drawings={drawings}
+          workspace={workspace}
+          canManagePrintSettings={canManagePrintSettings}
+          onClose={() => setPrintOrder(null)}
+          onNotify={onNotify}
+        />
+      )}
+    </>
   );
 }

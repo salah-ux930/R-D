@@ -2,18 +2,25 @@ import { useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeftRight,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Eye,
   FilePlus,
+  FileText,
   History,
   Pencil,
   Plus,
+  Printer,
+  RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   addDaysISO,
   CURRENCY_LABELS,
+  DEFAULT_QUOTATION_TERMS,
+  formatLoginHandle,
   formatMoney,
   getValidityInfo,
   QUOTATION_STATUS_LABELS,
@@ -26,7 +33,9 @@ import {
   type Quotation,
   type QuotationRevision,
   type QuotationStatus,
+  type TechnicalOffer,
   type WorkflowStage,
+  type Workspace,
 } from '../types/erp';
 import {
   createQuotation,
@@ -37,9 +46,12 @@ import {
   updateQuotationStatus,
 } from '../lib/erpService';
 import { LineItemDrawingIndicator, QuickDrawingModal } from './QuickDrawingModal';
+import { TechnicalOfferModal } from './TechnicalOfferModal';
+import { QuotationPrintModal } from './QuotationPrintModal';
 
 interface QuotationsViewProps {
   workspaceId: string;
+  workspace: Workspace;
   user: User;
   quotations: Quotation[];
   customers: Customer[];
@@ -51,6 +63,7 @@ interface QuotationsViewProps {
   canApproveQuotes: boolean;
   canCreateEditOrders: boolean;
   canManageDrawings: boolean;
+  canManagePrintSettings: boolean;
   canDelete: boolean;
   onOpenCustomer: (customerId: string) => void;
   onOpenOrder: (orderId: string) => void;
@@ -59,6 +72,7 @@ interface QuotationsViewProps {
 
 export function QuotationsView({
   workspaceId,
+  workspace,
   user,
   quotations,
   customers,
@@ -70,6 +84,7 @@ export function QuotationsView({
   canApproveQuotes,
   canCreateEditOrders,
   canManageDrawings,
+  canManagePrintSettings,
   canDelete,
   onOpenCustomer,
   onOpenOrder,
@@ -85,6 +100,7 @@ export function QuotationsView({
     lineItem: LineItem;
     drawingId: string | null;
   } | null>(null);
+  const [printQuotation, setPrintQuotation] = useState<Quotation | null>(null);
 
   const [showEditorModal, setShowEditorModal] = useState(false);
   const [revisingQuote, setRevisingQuote] = useState<Quotation | null>(null);
@@ -95,6 +111,9 @@ export function QuotationsView({
   // Form state
   const [quoteNumber, setQuoteNumber] = useState('');
   const [customerId, setCustomerId] = useState('');
+  const [customerPhone, setCustomerPhone] = useState('');
+  const [customerFax, setCustomerFax] = useState('');
+  const [customerEmail, setCustomerEmail] = useState('');
   const [projectId, setProjectId] = useState('');
   const [projectName, setProjectName] = useState('');
   const [attentionTo, setAttentionTo] = useState('');
@@ -105,8 +124,11 @@ export function QuotationsView({
   const [status, setStatus] = useState<QuotationStatus>('sent');
   const [taxRate, setTaxRate] = useState(14);
   const [items, setItems] = useState<LineItem[]>([
-    { id: 'item_1', description: '', unit: 'وحدة', quantity: 1, unitPrice: 0, total: 0 },
+    { id: 'item_1', itemCode: '', description: '', unit: 'عدد', quantity: 1, unitPrice: 0, total: 0 },
   ]);
+  const [generalTerms, setGeneralTerms] = useState<string[]>([...DEFAULT_QUOTATION_TERMS]);
+  const [showTermsEditor, setShowTermsEditor] = useState(false);
+  const [techOfferTargetIdx, setTechOfferTargetIdx] = useState<number | null>(null);
   const [changeReason, setChangeReason] = useState('');
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
@@ -155,6 +177,9 @@ export function QuotationsView({
       setSalesRepName(cust.salesRepName);
       setCurrency(cust.currency);
       setAttentionTo(cust.contactPerson || '');
+      setCustomerPhone(cust.phone || '');
+      setCustomerEmail(cust.email || '');
+      setCustomerFax('');
       const custProjects = projects.filter((p) => p.customerId === cid);
       if (custProjects.length > 0) {
         setProjectId(custProjects[0].id);
@@ -185,6 +210,9 @@ export function QuotationsView({
       handleCustomerChange(firstCust.id);
     } else {
       setCustomerId('');
+      setCustomerPhone('');
+      setCustomerFax('');
+      setCustomerEmail('');
       setProjectId('');
       setProjectName('');
       setAttentionTo('');
@@ -195,7 +223,9 @@ export function QuotationsView({
     setValidityDays(15);
     setStatus('sent');
     setTaxRate(14);
-    setItems([{ id: 'item_1', description: '', unit: 'وحدة', quantity: 1, unitPrice: 0, total: 0 }]);
+    setItems([{ id: 'item_1', itemCode: '', description: '', unit: 'عدد', quantity: 1, unitPrice: 0, total: 0 }]);
+    setGeneralTerms([...DEFAULT_QUOTATION_TERMS]);
+    setShowTermsEditor(false);
     setChangeReason('');
     setNotes('');
     setError(null);
@@ -206,6 +236,9 @@ export function QuotationsView({
     setRevisingQuote(q);
     setQuoteNumber(q.quoteNumber);
     setCustomerId(q.customerId);
+    setCustomerPhone(q.customerPhone || '');
+    setCustomerFax(q.customerFax || '');
+    setCustomerEmail(q.customerEmail || '');
     setProjectId(q.projectId || '');
     setProjectName(q.projectName);
     setAttentionTo(q.attentionTo);
@@ -216,6 +249,12 @@ export function QuotationsView({
     setStatus(canApproveQuotes ? q.status : q.status === 'approved' ? 'sent' : q.status);
     setTaxRate(q.taxRate);
     setItems(q.items.map((it) => ({ ...it })));
+    setGeneralTerms(
+      q.generalTerms && q.generalTerms.length > 0
+        ? [...q.generalTerms]
+        : [...DEFAULT_QUOTATION_TERMS]
+    );
+    setShowTermsEditor(false);
     setChangeReason('');
     setNotes(q.notes || '');
     setError(null);
@@ -238,8 +277,9 @@ export function QuotationsView({
       ...prev,
       {
         id: `item_${Date.now()}_${prev.length + 1}`,
+        itemCode: '',
         description: '',
-        unit: 'وحدة',
+        unit: 'عدد',
         quantity: 1,
         unitPrice: 0,
         total: 0,
@@ -276,6 +316,9 @@ export function QuotationsView({
     try {
       if (revisingQuote) {
         await createQuotationRevision(workspaceId, user, revisingQuote, {
+          customerPhone,
+          customerFax,
+          customerEmail,
           projectId,
           projectName,
           attentionTo,
@@ -286,6 +329,7 @@ export function QuotationsView({
           status: status === 'converted' ? 'sent' : status,
           items,
           taxRate,
+          generalTerms,
           changeReason,
           notes,
         });
@@ -294,6 +338,9 @@ export function QuotationsView({
         await createQuotation(workspaceId, user, {
           quoteNumber,
           customer: cust,
+          customerPhone,
+          customerFax,
+          customerEmail,
           projectId,
           projectName,
           attentionTo,
@@ -304,6 +351,7 @@ export function QuotationsView({
           status,
           items,
           taxRate,
+          generalTerms,
           notes,
         });
         onNotify('تم إنشاء عرض السعر بنجاح وربطه بحسابك');
@@ -386,7 +434,8 @@ export function QuotationsView({
   const customerProjects = projects.filter((p) => p.customerId === customerId);
 
   return (
-    <div className="space-y-4">
+    <>
+      <div className={printQuotation ? 'no-print space-y-4' : 'space-y-4'}>
       {/* Filter & Action Toolbar */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -524,7 +573,7 @@ export function QuotationsView({
                     </td>
                     <td className="py-3 px-4">
                       <p className="font-medium text-slate-800">{q.createdByName}</p>
-                      <p className="text-[11px] text-slate-500 font-mono">{q.createdByEmail}</p>
+                      <p className="text-[11px] text-slate-500 font-mono">{formatLoginHandle(q.createdByEmail)}</p>
                     </td>
                     <td className="py-3 px-4">
                       <button
@@ -579,6 +628,14 @@ export function QuotationsView({
                           title="تفاصيل البنود والرسومات المرتبطة"
                         >
                           <Eye className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPrintQuotation(q)}
+                          className="p-1.5 text-slate-500 hover:text-indigo-700 hover:bg-indigo-50 rounded cursor-pointer"
+                          title="معاينة وطباعة عرض السعر"
+                        >
+                          <Printer className="w-4 h-4" />
                         </button>
                         <button
                           type="button"
@@ -650,7 +707,7 @@ export function QuotationsView({
                     : 'إنشاء عرض سعر جديد'}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  المنشئ / المعدّل المسجل تلقائياً: {user.displayName || user.email} ({user.email})
+                  المنشئ / المعدّل المسجل تلقائياً: {user.displayName || formatLoginHandle(user.email)} ({formatLoginHandle(user.email)})
                 </p>
               </div>
               <button
@@ -792,10 +849,46 @@ export function QuotationsView({
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">رقم تليفون العميل</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    placeholder="064/3486490"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">رقم الفاكس</label>
+                  <input
+                    type="text"
+                    dir="ltr"
+                    value={customerFax}
+                    onChange={(e) => setCustomerFax(e.target.value)}
+                    placeholder="064/3486490"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">البريد الإلكتروني للعميل</label>
+                  <input
+                    type="email"
+                    dir="ltr"
+                    value={customerEmail}
+                    onChange={(e) => setCustomerEmail(e.target.value)}
+                    placeholder="client@company.com"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-blue-600"
+                  />
+                </div>
+              </div>
+
               {/* Line Items Table */}
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <label className="text-xs font-semibold text-slate-800">بنود وأسعار عرض السعر</label>
+                  <label className="text-xs font-semibold text-slate-800">بنود وأسعار عرض السعر والعروض الفنية</label>
                   <button
                     type="button"
                     onClick={addItemRow}
@@ -809,17 +902,29 @@ export function QuotationsView({
                   <table className="w-full text-right text-xs">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                       <tr>
+                        <th className="py-2 px-2 w-28">كود الصنف</th>
                         <th className="py-2 px-3">الوصف / البند</th>
-                        <th className="py-2 px-3 w-24">الوحدة</th>
-                        <th className="py-2 px-3 w-24">الكمية</th>
-                        <th className="py-2 px-3 w-32">سعر الوحدة</th>
-                        <th className="py-2 px-3 w-32 text-left">الإجمالي</th>
-                        <th className="py-2 px-2 w-10"></th>
+                        <th className="py-2 px-2 w-20">الوحدة</th>
+                        <th className="py-2 px-2 w-20">الكمية</th>
+                        <th className="py-2 px-2 w-28">سعر الوحدة</th>
+                        <th className="py-2 px-2 w-28 text-left">الإجمالي</th>
+                        <th className="py-2 px-2 w-32 text-center">العرض الفني</th>
+                        <th className="py-2 px-2 w-9"></th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       {items.map((row, idx) => (
                         <tr key={row.id}>
+                          <td className="p-2">
+                            <input
+                              type="text"
+                              dir="ltr"
+                              value={row.itemCode || ''}
+                              onChange={(e) => updateItemRow(idx, { itemCode: e.target.value })}
+                              placeholder="01-10002"
+                              className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded font-mono focus:outline-none focus:border-blue-600"
+                            />
+                          </td>
                           <td className="p-2">
                             <input
                               type="text"
@@ -834,7 +939,7 @@ export function QuotationsView({
                               type="text"
                               value={row.unit}
                               onChange={(e) => updateItemRow(idx, { unit: e.target.value })}
-                              className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded focus:outline-none focus:border-blue-600"
+                              className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded focus:outline-none focus:border-blue-600"
                             />
                           </td>
                           <td className="p-2">
@@ -844,7 +949,7 @@ export function QuotationsView({
                               step="0.01"
                               value={row.quantity}
                               onChange={(e) => updateItemRow(idx, { quantity: Number(e.target.value) })}
-                              className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded font-mono tabular-nums focus:outline-none focus:border-blue-600"
+                              className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded font-mono tabular-nums focus:outline-none focus:border-blue-600"
                             />
                           </td>
                           <td className="p-2">
@@ -854,11 +959,25 @@ export function QuotationsView({
                               step="0.01"
                               value={row.unitPrice}
                               onChange={(e) => updateItemRow(idx, { unitPrice: Number(e.target.value) })}
-                              className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded font-mono tabular-nums focus:outline-none focus:border-blue-600"
+                              className="w-full px-2 py-1.5 text-xs border border-slate-200 rounded font-mono tabular-nums focus:outline-none focus:border-blue-600"
                             />
                           </td>
                           <td className="p-2 font-mono font-semibold text-slate-900 text-left tabular-nums">
                             {formatMoney(row.total, currency)}
+                          </td>
+                          <td className="p-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => setTechOfferTargetIdx(idx)}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded border cursor-pointer whitespace-nowrap ${
+                                row.technicalOffer
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                              }`}
+                            >
+                              <FileText className="w-3 h-3" />
+                              <span>{row.technicalOffer ? 'عرض فني ✓' : '+ عرض فني'}</span>
+                            </button>
                           </td>
                           <td className="p-2 text-center">
                             {items.length > 1 && (
@@ -904,6 +1023,66 @@ export function QuotationsView({
                 </div>
               </div>
 
+              {/* Editable General Terms */}
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowTermsEditor((v) => !v)}
+                  className="w-full px-4 py-3 bg-slate-50 flex items-center justify-between text-xs font-semibold text-slate-800 hover:bg-slate-100 cursor-pointer"
+                >
+                  <span>الشروط العامة للعرض ({generalTerms.length} بند) — تُطبع في صفحة العرض المالي</span>
+                  {showTermsEditor ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </button>
+                {showTermsEditor && (
+                  <div className="p-4 space-y-2.5 bg-white border-t border-slate-200 text-xs">
+                    <div className="flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() => setGeneralTerms([...DEFAULT_QUOTATION_TERMS])}
+                        className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>استعادة الشروط القياسية</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setGeneralTerms((prev) => [...prev, ''])}
+                        className="inline-flex items-center gap-1 text-blue-700 font-medium hover:text-blue-800 cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>إضافة شرط</span>
+                      </button>
+                    </div>
+                    {generalTerms.map((clause, cIdx) => (
+                      <div key={cIdx} className="flex items-start gap-2">
+                        <span className="font-mono font-bold text-slate-500 pt-2 w-5 text-center">
+                          {cIdx + 1}
+                        </span>
+                        <input
+                          type="text"
+                          value={clause}
+                          onChange={(e) =>
+                            setGeneralTerms((prev) =>
+                              prev.map((c, i) => (i === cIdx ? e.target.value : c))
+                            )
+                          }
+                          className="flex-1 px-3 py-1.5 border border-slate-200 rounded-lg focus:outline-none focus:border-blue-600"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setGeneralTerms((prev) => prev.filter((_, i) => i !== cIdx))
+                          }
+                          className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {revisingQuote && (
                 <div>
                   <label className="block text-xs font-semibold text-slate-800 mb-1">
@@ -921,7 +1100,7 @@ export function QuotationsView({
               )}
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">ملاحظات وشروط إضافية</label>
+                <label className="block text-xs font-medium text-slate-700 mb-1">ملاحظات إضافية</label>
                 <textarea
                   rows={2}
                   value={notes}
@@ -1086,6 +1265,14 @@ export function QuotationsView({
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPrintQuotation(detailQuotation)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>طباعة عرض السعر</span>
+                  </button>
                   {canCreateEditOrders &&
                     detailQuotation.status !== 'converted' &&
                     detailQuotation.status !== 'rejected' && (
@@ -1137,7 +1324,21 @@ export function QuotationsView({
                         );
                         return (
                           <tr key={it.id} className="hover:bg-slate-50/70">
-                            <td className="py-2.5 px-3 font-medium text-slate-900">{it.description}</td>
+                            <td className="py-2.5 px-3 font-medium text-slate-900">
+                              <div>{it.description}</div>
+                              <div className="flex flex-wrap items-center gap-2 mt-1">
+                                {it.itemCode && (
+                                  <span className="font-mono text-[10.5px] bg-slate-100 text-slate-700 px-1.5 py-0.5 rounded">
+                                    {it.itemCode}
+                                  </span>
+                                )}
+                                {it.technicalOffer && (
+                                  <span className="text-[10.5px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                                    ✓ مرفق عرض فني
+                                  </span>
+                                )}
+                              </div>
+                            </td>
                             <td className="py-2.5 px-3 font-mono tabular-nums text-slate-700">
                               {it.quantity} {it.unit}
                             </td>
@@ -1207,6 +1408,28 @@ export function QuotationsView({
           onNotify={onNotify}
         />
       )}
-    </div>
+
+      {techOfferTargetIdx !== null && items[techOfferTargetIdx] && (
+        <TechnicalOfferModal
+          lineItem={items[techOfferTargetIdx]}
+          onSave={(offer: TechnicalOffer | undefined) => {
+            updateItemRow(techOfferTargetIdx, { technicalOffer: offer });
+            setTechOfferTargetIdx(null);
+          }}
+          onClose={() => setTechOfferTargetIdx(null)}
+        />
+      )}
+      </div>
+
+      {printQuotation && (
+        <QuotationPrintModal
+          quotation={printQuotation}
+          workspace={workspace}
+          canManagePrintSettings={canManagePrintSettings}
+          onClose={() => setPrintQuotation(null)}
+          onNotify={onNotify}
+        />
+      )}
+    </>
   );
 }

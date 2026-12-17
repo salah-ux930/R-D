@@ -14,23 +14,29 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, OperationType, provisionSecondaryUser } from './firebase';
 import {
   addDaysISO,
   CurrencyCode,
   Customer,
   CustomerPayment,
+  DEFAULT_QUOTATION_TERMS,
   DrawingRevision,
   DrawingStatus,
   EngineeringDrawing,
+  formatLoginHandle,
   FULL_ADMIN_PERMISSIONS,
   InspectionReport,
   InspectionResult,
   InspectionRevision,
+  INTERNAL_AUTH_DOMAIN,
+  isValidUsername,
   ChecklistItem,
   LineItem,
+  normalizeUsername,
   PaymentMethod,
   PermissionMatrix,
+  PrintBrandingSettings,
   Project,
   ProjectStatus,
   Quotation,
@@ -40,7 +46,9 @@ import {
   SalesOrder,
   SalesOrderRevision,
   StageColor,
+  TechnicalOffer,
   todayISO,
+  usernameToAuthEmail,
   UserRole,
   WorkflowStage,
   Workspace,
@@ -64,8 +72,57 @@ function sanitizeCode(val: string, fallback: string): string {
 
 function actorInfo(user: User) {
   const email = clampStr(user.email || 'user@company.local', 160);
-  const name = clampStr(user.displayName || email.split('@')[0] || 'مستخدم', 120);
+  const rawName = user.displayName || formatLoginHandle(email) || 'مستخدم';
+  const name = clampStr(rawName, 120);
   return { uid: user.uid, name, email };
+}
+
+function sanitizeTechnicalOffer(t?: TechnicalOffer): TechnicalOffer | undefined {
+  if (!t) return undefined;
+  const leftSpecs = (t.leftSpecs || [])
+    .filter((r) => clampStr(r.label, 120).length > 0 || clampStr(r.value, 120).length > 0)
+    .slice(0, 40)
+    .map((r) => ({ label: clampStr(r.label, 120), value: clampStr(r.value, 120) }));
+  const rightSpecs = (t.rightSpecs || [])
+    .filter((r) => clampStr(r.label, 120).length > 0 || clampStr(r.value, 120).length > 0)
+    .slice(0, 40)
+    .map((r) => ({ label: clampStr(r.label, 120), value: clampStr(r.value, 120) }));
+  const bomRows = (t.bomRows || [])
+    .filter(
+      (r) =>
+        clampStr(r.description, 180).length > 0 ||
+        clampStr(r.qty, 30).length > 0 ||
+        clampStr(r.type, 100).length > 0
+    )
+    .slice(0, 80)
+    .map((r) => ({
+      qty: clampStr(r.qty, 30),
+      description: clampStr(r.description, 180),
+      type: clampStr(r.type, 100),
+      brand: clampStr(r.brand, 80),
+      ...(r.isHeader ? { isHeader: true } : {}),
+    }));
+
+  if (leftSpecs.length === 0 && rightSpecs.length === 0 && bomRows.length === 0) {
+    return undefined;
+  }
+
+  return {
+    leftTitle: clampStr(t.leftTitle || 'ELECTRICAL CHARACTERISTICS', 80),
+    rightTitle: clampStr(t.rightTitle || 'ENCLOSURE', 80),
+    leftSpecs,
+    rightSpecs,
+    bomTitle: clampStr(t.bomTitle || 'COMPONENTS', 80),
+    bomRows,
+  };
+}
+
+function sanitizeGeneralTerms(terms?: string[]): string[] {
+  const src = terms && terms.length > 0 ? terms : DEFAULT_QUOTATION_TERMS;
+  return src
+    .map((t) => clampStr(t, 600))
+    .filter((t) => t.length > 0)
+    .slice(0, 25);
 }
 
 function sanitizeLineItems(items: LineItem[]): LineItem[] {
@@ -75,13 +132,16 @@ function sanitizeLineItems(items: LineItem[]): LineItem[] {
     .map((it, idx) => {
       const qty = Math.max(0.01, Number(it.quantity) || 1);
       const price = Math.max(0, Number(it.unitPrice) || 0);
+      const tech = sanitizeTechnicalOffer(it.technicalOffer);
       return {
         id: sanitizeCode(it.id || `item_${idx + 1}`, `item_${idx + 1}`),
+        itemCode: clampStr(it.itemCode, 40),
         description: clampStr(it.description, 240),
         unit: clampStr(it.unit || 'وحدة', 40) || 'وحدة',
         quantity: qty,
         unitPrice: price,
         total: Number((qty * price).toFixed(2)),
+        ...(tech ? { technicalOffer: tech } : {}),
       };
     });
   if (valid.length === 0) {
@@ -177,10 +237,20 @@ export async function bootstrapWorkspaceForUser(user: User): Promise<{
     handleFirestoreError(error, OperationType.LIST, 'workspaceAccess');
   }
 
-  // 2. If invited & active, claim/join that workspace
+  // 2. Guard suspended or removed internal accounts before workspace fallback
+  if (matchedAccess && !matchedAccess.active) {
+    throw new Error('تم إيقاف صلاحية دخول هذا الحساب من قبل مدير النظام.');
+  }
+
+  if (!matchedAccess && emailLower.endsWith(`@${INTERNAL_AUTH_DOMAIN}`)) {
+    throw new Error('هذا الحساب غير مرتبط بمساحة عمل نشطة أو تمت إزالته من النظام. يرجى مراجعة المدير.');
+  }
+
+  // 3. If invited & active, claim/join that workspace
   if (matchedAccess && matchedAccess.active) {
     const wsId = matchedAccess.workspaceId;
     const memberRef = doc(db, 'workspaces', wsId, 'members', user.uid);
+    const derivedUsername = matchedAccess.username || formatLoginHandle(actor.email);
     try {
       const existingMemberSnap = await getDoc(memberRef);
       if (!existingMemberSnap.exists()) {
@@ -189,6 +259,7 @@ export async function bootstrapWorkspaceForUser(user: User): Promise<{
           uid: user.uid,
           email: actor.email,
           emailLower,
+          username: clampStr(derivedUsername, 60),
           displayName: matchedAccess.displayName || actor.name,
           role: matchedAccess.role,
           permissions: matchedAccess.permissions,
@@ -207,10 +278,11 @@ export async function bootstrapWorkspaceForUser(user: User): Promise<{
 
       const userRef = doc(db, 'users', user.uid);
       const userSnap = await getDoc(userRef);
+      const resolvedDisplayName = matchedAccess.displayName || actor.name;
       if (!userSnap.exists()) {
         await setDoc(userRef, {
           uid: user.uid,
-          displayName: actor.name,
+          displayName: resolvedDisplayName,
           email: actor.email,
           activeWorkspaceId: wsId,
           createdAt: serverTimestamp(),
@@ -218,7 +290,7 @@ export async function bootstrapWorkspaceForUser(user: User): Promise<{
         });
       } else {
         await updateDoc(userRef, {
-          displayName: actor.name,
+          displayName: resolvedDisplayName,
           activeWorkspaceId: wsId,
           updatedAt: serverTimestamp(),
         });
@@ -237,7 +309,7 @@ export async function bootstrapWorkspaceForUser(user: User): Promise<{
     }
   }
 
-  // 3. Otherwise check existing user profile or create personal company workspace
+  // 4. Otherwise check existing user profile or create personal company workspace
   const defaultWsId = `ws_${user.uid}`;
   const userRef = doc(db, 'users', user.uid);
   let targetWsId = defaultWsId;
@@ -412,8 +484,121 @@ export async function deleteWorkflowStage(workspaceId: string, stageId: string):
 }
 
 // ============================================================================
-// Users & Permissions (RBAC)
+// Workspace Settings & Print Branding
 // ============================================================================
+export async function updateWorkspacePrintSettings(
+  workspaceId: string,
+  printSettings: PrintBrandingSettings
+): Promise<void> {
+  const path = `workspaces/${workspaceId}`;
+  try {
+    await updateDoc(doc(db, path), {
+      printSettings: {
+        companyNameAr: clampStr(printSettings.companyNameAr, 140),
+        companySubtitleAr: clampStr(printSettings.companySubtitleAr, 200),
+        companyNameEn: clampStr(printSettings.companyNameEn, 140),
+        companySubtitleEn: clampStr(printSettings.companySubtitleEn, 200),
+        address: clampStr(printSettings.address, 240),
+        telFax: clampStr(printSettings.telFax, 60),
+        mobiles: clampStr(printSettings.mobiles, 120),
+        website: clampStr(printSettings.website, 120),
+        email: clampStr(printSettings.email, 120),
+        quotationFormCode: clampStr(printSettings.quotationFormCode, 40),
+        salesOrderFormCode: clampStr(printSettings.salesOrderFormCode, 40),
+        salesOrderIssueNo: clampStr(printSettings.salesOrderIssueNo, 40),
+        stampLabel: clampStr(printSettings.stampLabel, 120),
+      },
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ============================================================================
+// Users & Permissions (RBAC + Pre-Registered Username/Password Provisioning)
+// ============================================================================
+export async function createPreRegisteredUser(
+  workspace: Workspace,
+  adminUser: User,
+  input: {
+    username: string;
+    password: string;
+    displayName: string;
+    role: UserRole;
+    permissions: PermissionMatrix;
+  }
+): Promise<{ username: string; uid: string }> {
+  const actor = actorInfo(adminUser);
+  const username = normalizeUsername(input.username);
+  if (!isValidUsername(username)) {
+    throw new Error('يجب أن يتكون اسم المستخدم من 3 إلى 40 حرفاً إنجليزياً أو أرقاماً (a-z, 0-9, ., _, -) بدون مسافات.');
+  }
+  if (!input.password || input.password.length < 6) {
+    throw new Error('يجب أن تتكون كلمة المرور من 6 أحرف أو أرقام على الأقل.');
+  }
+
+  const emailLower = usernameToAuthEmail(username);
+  let uid = '';
+  try {
+    uid = await provisionSecondaryUser(emailLower, input.password);
+  } catch (err: unknown) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/operation-not-allowed') {
+      throw new Error(
+        'خيار تسجيل الدخول بكلمة المرور غير مفعّل في Firebase Console. يرجى تفعيل Email/Password من Authentication > Sign-in method.'
+      );
+    }
+    if (code === 'auth/email-already-in-use') {
+      throw new Error('اسم المستخدم مستخدم مسبقاً. يرجى اختيار اسم مستخدم مختلف.');
+    }
+    if (code === 'auth/weak-password') {
+      throw new Error('كلمة المرور ضعيفة؛ يجب استخدام 6 أحرف أو أرقام على الأقل.');
+    }
+    throw err;
+  }
+
+  const accessId = makeId('acc');
+  const displayName = clampStr(input.displayName || username, 120);
+  try {
+    await setDoc(doc(db, 'workspaceAccess', accessId), {
+      workspaceId: workspace.id,
+      workspaceOwnerId: workspace.ownerId,
+      workspaceName: clampStr(workspace.name, 120),
+      emailLower,
+      username,
+      displayName,
+      role: input.role,
+      permissions: input.permissions,
+      active: true,
+      invitedBy: adminUser.uid,
+      invitedByName: actor.name,
+      claimedUid: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await setDoc(doc(db, 'workspaces', workspace.id, 'members', uid), {
+      workspaceId: workspace.id,
+      uid,
+      email: emailLower,
+      emailLower,
+      username,
+      displayName,
+      role: input.role,
+      permissions: input.permissions,
+      active: true,
+      accessId,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    return { username, uid };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `workspaceAccess/${accessId}`);
+  }
+}
+
 export async function inviteWorkspaceMember(
   workspace: Workspace,
   user: User,
@@ -437,6 +622,7 @@ export async function inviteWorkspaceMember(
       workspaceOwnerId: workspace.ownerId,
       workspaceName: clampStr(workspace.name, 120),
       emailLower,
+      username: '',
       displayName: clampStr(input.displayName || emailLower.split('@')[0], 120),
       role: input.role,
       permissions: input.permissions,
@@ -770,6 +956,9 @@ export async function createQuotation(
   input: {
     quoteNumber: string;
     customer: Customer;
+    customerPhone?: string;
+    customerFax?: string;
+    customerEmail?: string;
     projectId?: string;
     projectName: string;
     attentionTo: string;
@@ -780,6 +969,7 @@ export async function createQuotation(
     status: QuotationStatus;
     items: LineItem[];
     taxRate: number;
+    generalTerms?: string[];
     notes?: string;
   }
 ): Promise<string> {
@@ -791,6 +981,7 @@ export async function createQuotation(
   const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
   const validityDays = Math.max(1, Math.round(Number(input.validityDays) || 15));
   const expiryDate = addDaysISO(input.issueDate, validityDays);
+  const generalTerms = sanitizeGeneralTerms(input.generalTerms);
   const path = `workspaces/${workspaceId}/quotations/${id}`;
 
   try {
@@ -801,6 +992,9 @@ export async function createQuotation(
       customerId: input.customer.id,
       customerCode: clampStr(input.customer.code, 40),
       customerName: clampStr(input.customer.name, 160),
+      customerPhone: clampStr(input.customerPhone ?? input.customer.phone, 40),
+      customerFax: clampStr(input.customerFax, 40),
+      customerEmail: clampStr(input.customerEmail ?? input.customer.email, 160),
       projectId: clampStr(input.projectId, 128),
       projectName: clampStr(input.projectName, 180),
       attentionTo: clampStr(input.attentionTo, 120),
@@ -814,6 +1008,7 @@ export async function createQuotation(
       subtotal,
       taxRate,
       totalAmount,
+      generalTerms,
       lastModificationNote: 'الإصدار الأول للعرض',
       notes: clampStr(input.notes, 1000),
       convertedOrderId: '',
@@ -852,6 +1047,9 @@ export async function createQuotationRevision(
   user: User,
   quotation: Quotation,
   input: {
+    customerPhone?: string;
+    customerFax?: string;
+    customerEmail?: string;
     projectId?: string;
     projectName: string;
     attentionTo: string;
@@ -862,6 +1060,7 @@ export async function createQuotationRevision(
     status: QuotationStatus;
     items: LineItem[];
     taxRate: number;
+    generalTerms?: string[];
     changeReason: string;
     notes?: string;
   }
@@ -874,11 +1073,15 @@ export async function createQuotationRevision(
   const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
   const validityDays = Math.max(1, Math.round(Number(input.validityDays) || 15));
   const expiryDate = addDaysISO(input.issueDate, validityDays);
+  const generalTerms = sanitizeGeneralTerms(input.generalTerms ?? quotation.generalTerms);
   const path = `workspaces/${workspaceId}/quotations/${quotation.id}`;
 
   try {
     await updateDoc(doc(db, path), {
       currentVersion: nextVersion,
+      customerPhone: clampStr(input.customerPhone, 40),
+      customerFax: clampStr(input.customerFax, 40),
+      customerEmail: clampStr(input.customerEmail, 160),
       projectId: clampStr(input.projectId, 128),
       projectName: clampStr(input.projectName, 180),
       attentionTo: clampStr(input.attentionTo, 120),
@@ -892,6 +1095,7 @@ export async function createQuotationRevision(
       subtotal,
       taxRate,
       totalAmount,
+      generalTerms,
       lastModificationNote: clampStr(input.changeReason, 500),
       notes: clampStr(input.notes, 1000),
       updatedAt: serverTimestamp(),
@@ -984,6 +1188,8 @@ export async function createSalesOrder(
     currency: CurrencyCode;
     orderDate: string;
     deliveryDate?: string;
+    deliveryLocation?: string;
+    deliveryNote?: string;
     items: LineItem[];
     taxRate: number;
     notes?: string;
@@ -1016,6 +1222,8 @@ export async function createSalesOrder(
       currency: input.currency,
       orderDate: input.orderDate,
       deliveryDate: clampStr(input.deliveryDate, 10),
+      deliveryLocation: clampStr(input.deliveryLocation, 180),
+      deliveryNote: clampStr(input.deliveryNote, 240),
       items,
       subtotal,
       taxRate,
@@ -1101,6 +1309,8 @@ export async function createOrderRevision(
     salesRepName: string;
     currency: CurrencyCode;
     deliveryDate?: string;
+    deliveryLocation?: string;
+    deliveryNote?: string;
     items: LineItem[];
     taxRate: number;
     changeNote: string;
@@ -1125,6 +1335,8 @@ export async function createOrderRevision(
       salesRepName: clampStr(input.salesRepName, 120),
       currency: input.currency,
       deliveryDate: clampStr(input.deliveryDate, 10),
+      deliveryLocation: clampStr(input.deliveryLocation, 180),
+      deliveryNote: clampStr(input.deliveryNote, 240),
       items,
       subtotal,
       taxRate,

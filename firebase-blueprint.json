@@ -23,6 +23,7 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 120 },
         "companyName": { "type": "string", "maxLength": 120 },
         "defaultCurrency": { "type": "string", "enum": ["EGP", "SAR", "USD", "EUR"] },
+        "printSettings": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -37,6 +38,7 @@
         "workspaceOwnerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "workspaceName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "emailLower": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "username": { "type": "string", "maxLength": 60 },
         "displayName": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["admin", "sales", "engineering", "quality", "finance", "custom"] },
         "permissions": { "type": "object" },
@@ -58,6 +60,7 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "minLength": 3, "maxLength": 160 },
         "emailLower": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "username": { "type": "string", "maxLength": 60 },
         "displayName": { "type": "string", "maxLength": 120 },
         "role": { "type": "string", "enum": ["admin", "sales", "engineering", "quality", "finance", "custom"] },
         "permissions": { "type": "object" },
@@ -132,7 +135,7 @@
     },
     "Quotation": {
       "title": "Quotation",
-      "description": "Price quotation with creator attribution, version tracking, validity period, and line items.",
+      "description": "Price quotation with creator attribution, version tracking, validity period, general terms, and line items with optional technical offers.",
       "type": "object",
       "properties": {
         "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -141,6 +144,9 @@
         "customerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "customerCode": { "type": "string", "minLength": 1, "maxLength": 40 },
         "customerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "customerFax": { "type": "string", "maxLength": 40 },
+        "customerEmail": { "type": "string", "maxLength": 160 },
         "projectId": { "type": "string", "maxLength": 128 },
         "projectName": { "type": "string", "minLength": 1, "maxLength": 180 },
         "attentionTo": { "type": "string", "minLength": 1, "maxLength": 120 },
@@ -154,6 +160,7 @@
         "subtotal": { "type": "number" },
         "taxRate": { "type": "number" },
         "totalAmount": { "type": "number" },
+        "generalTerms": { "type": "array" },
         "lastModificationNote": { "type": "string", "maxLength": 500 },
         "notes": { "type": "string", "maxLength": 1000 },
         "convertedOrderId": { "type": "string", "maxLength": 128 },
@@ -189,7 +196,7 @@
     },
     "SalesOrder": {
       "title": "SalesOrder",
-      "description": "Sales order with line items, stage tracking, revision counter, creator attribution, and payment summary.",
+      "description": "Sales order with line items, stage tracking, delivery details, revision counter, creator attribution, and payment summary.",
       "type": "object",
       "properties": {
         "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -209,6 +216,8 @@
         "currency": { "type": "string", "enum": ["EGP", "SAR", "USD", "EUR"] },
         "orderDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
         "deliveryDate": { "type": "string", "maxLength": 10 },
+        "deliveryLocation": { "type": "string", "maxLength": 180 },
+        "deliveryNote": { "type": "string", "maxLength": 240 },
         "items": { "type": "array" },
         "subtotal": { "type": "number" },
         "taxRate": { "type": "number" },

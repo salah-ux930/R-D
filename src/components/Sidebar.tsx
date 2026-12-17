@@ -3,6 +3,7 @@ import {
   ClipboardCheck,
   FileSpreadsheet,
   GitBranch,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   PenTool,
@@ -11,7 +12,7 @@ import {
   Shield,
 } from 'lucide-react';
 import type { Workspace, WorkspaceMember } from '../types/erp';
-import { ROLE_PRESETS } from '../types/erp';
+import { formatLoginHandle, ROLE_PRESETS } from '../types/erp';
 
 export type NavSection =
   | 'dashboard'
@@ -31,6 +32,8 @@ interface SidebarProps {
   workspace: Workspace;
   member: WorkspaceMember;
   userEmail: string;
+  canChangePassword?: boolean;
+  onOpenPasswordChange?: () => void;
   onSignOut: () => void;
   counts: {
     customers: number;
@@ -50,6 +53,8 @@ export function Sidebar({
   workspace,
   member,
   userEmail,
+  canChangePassword,
+  onOpenPasswordChange,
   onSignOut,
   counts,
 }: SidebarProps) {
@@ -70,6 +75,7 @@ export function Sidebar({
   ];
 
   const roleInfo = ROLE_PRESETS[member.role] || ROLE_PRESETS.custom;
+  const loginHandle = formatLoginHandle(userEmail, member.username);
 
   return (
     <aside className="no-print w-full lg:w-64 shrink-0 bg-white border-b lg:border-b-0 lg:border-l border-slate-200 flex flex-col justify-between">
@@ -129,15 +135,25 @@ export function Sidebar({
         </nav>
       </div>
 
-      <div className="p-4 border-t border-slate-200 bg-slate-50/70">
-        <div className="mb-3">
+      <div className="p-4 border-t border-slate-200 bg-slate-50/70 space-y-2">
+        <div className="mb-1">
           <p className="text-xs font-semibold text-slate-900 truncate">
-            {member.displayName || userEmail}
+            {member.displayName || loginHandle}
           </p>
           <p className="text-xs text-slate-500 truncate mt-0.5">
-            {roleInfo.label} · {userEmail}
+            {roleInfo.label} · {loginHandle}
           </p>
         </div>
+        {canChangePassword && onOpenPasswordChange && (
+          <button
+            type="button"
+            onClick={onOpenPasswordChange}
+            className="w-full flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded-lg hover:bg-blue-100 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>تغيير كلمة المرور</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onSignOut}

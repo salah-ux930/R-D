@@ -133,12 +133,81 @@ export const PERMISSION_LABELS: { key: keyof PermissionMatrix; label: string }[]
   { key: 'canDeleteRecords', label: 'حذف السجلات والمستندات' },
 ];
 
+export const INTERNAL_AUTH_DOMAIN = 'erp-ops.local';
+
+export function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase().replace(/\s+/g, '');
+}
+
+export function isValidUsername(username: string): boolean {
+  return /^[a-z0-9._-]{3,40}$/.test(username);
+}
+
+export function usernameToAuthEmail(username: string): string {
+  return `${normalizeUsername(username)}@${INTERNAL_AUTH_DOMAIN}`;
+}
+
+export function formatLoginHandle(email?: string | null, username?: string | null): string {
+  if (username) return username;
+  if (!email) return '';
+  const lower = email.toLowerCase();
+  if (lower.endsWith(`@${INTERNAL_AUTH_DOMAIN}`)) {
+    return lower.slice(0, -(INTERNAL_AUTH_DOMAIN.length + 1));
+  }
+  return email;
+}
+
+export interface PrintBrandingSettings {
+  companyNameAr: string;
+  companySubtitleAr: string;
+  companyNameEn: string;
+  companySubtitleEn: string;
+  address: string;
+  telFax: string;
+  mobiles: string;
+  website: string;
+  email: string;
+  quotationFormCode: string;
+  salesOrderFormCode: string;
+  salesOrderIssueNo: string;
+  stampLabel: string;
+}
+
+export const DEFAULT_PRINT_SETTINGS: PrintBrandingSettings = {
+  companyNameAr: 'شركة ميريكو اليكتريك',
+  companySubtitleAr: 'لتصنيع مكونات الكهرباء والطاقة المتجددة وتشكيل المعادن ش.ذ.م.م',
+  companyNameEn: 'Mereco Electric Company',
+  companySubtitleEn: 'electrical components renewable energy and metal forming',
+  address: 'الإسماعيلية - المنطقة الصناعية الأولى - ش شهداء الجيش الثاني الميداني',
+  telFax: '064/3486490',
+  mobiles: '01093016307 - 01091342948 - 01067553556',
+  website: 'www.mereco-co.net',
+  email: 'info@mereco-co.net',
+  quotationFormCode: 'ME-TS-301',
+  salesOrderFormCode: 'ME-TS-306.1',
+  salesOrderIssueNo: 'Issue No.1',
+  stampLabel: 'شركة ميريكو أليكتريك',
+};
+
+export const DEFAULT_QUOTATION_TERMS: string[] = [
+  'الأسعار بالجنيه المصري (ولا تشمل أي ضرائب أو استقطاعات).',
+  'مدة الارتباط 3 أيام من تاريخ العرض.',
+  'الشركة تخضع لنظام الدفعات المقدمة ولا يجوز خصم (أ.ت.ص) 1%.',
+  'تم دراسة الأسعار على أساس سعر العملة الحالي وسعر الخامات في السوق (الأسعار مرتبطة بأسعار شركات الحديد والصلب المصرية وأي زيادة في سعر الحديد أو الزنك أو أسعار الصرف يتم تطبيقها بنفس النسبة في مدة سريان العرض وحتى استلام الشيك) وأي تغيير فيهما سيتم تعديل سعر المنتجات تلقائياً دون قيد أو شرط.',
+  'مكان الاستلام مصنع ميريكو اليكتريك بالمنطقة الصناعية الأولى بالإسماعيلية.',
+  'طريقة الدفع 50% دفعة مقدمة و50% عند الفحص والاستلام بتحويل على حسابات الشركة باسم شركة ميريكو اليكتريك.',
+  'التوريد: عن طريق جدول زمني يتفق عليه عند التعاقد.',
+  'تضمن الشركة المهمات لمدة 12 شهراً من تاريخ التسليم وذلك بشهادة ضمان معتمدة من شركتنا ضد عيوب الصناعة وليس سوء الاستخدام.',
+  'يتم الدفع عن طريق التحويل البنكي على حسابات الشركة أو تحرر الشيكات باسم شركة ميريكو اليكتريك لتصنيع مكونات الكهرباء والطاقة المتجددة.',
+];
+
 export interface Workspace {
   id: string;
   ownerId: string;
   name: string;
   companyName?: string;
   defaultCurrency: CurrencyCode;
+  printSettings?: PrintBrandingSettings;
   createdAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -149,6 +218,7 @@ export interface WorkspaceMember {
   uid: string;
   email: string;
   emailLower: string;
+  username?: string;
   displayName?: string;
   role: UserRole;
   permissions: PermissionMatrix;
@@ -164,6 +234,7 @@ export interface WorkspaceAccess {
   workspaceOwnerId: string;
   workspaceName: string;
   emailLower: string;
+  username?: string;
   displayName?: string;
   role: UserRole;
   permissions: PermissionMatrix;
@@ -221,13 +292,37 @@ export interface Project {
   createdBy: string;
 }
 
+export interface TechSpecRow {
+  label: string;
+  value: string;
+}
+
+export interface TechBomRow {
+  qty: string;
+  description: string;
+  type: string;
+  brand: string;
+  isHeader?: boolean;
+}
+
+export interface TechnicalOffer {
+  leftTitle: string;
+  rightTitle: string;
+  leftSpecs: TechSpecRow[];
+  rightSpecs: TechSpecRow[];
+  bomTitle?: string;
+  bomRows: TechBomRow[];
+}
+
 export interface LineItem {
   id: string;
+  itemCode?: string;
   description: string;
   unit: string;
   quantity: number;
   unitPrice: number;
   total: number;
+  technicalOffer?: TechnicalOffer;
 }
 
 export type QuotationStatus = 'draft' | 'sent' | 'approved' | 'rejected' | 'expired' | 'converted';
@@ -240,6 +335,9 @@ export interface Quotation {
   customerId: string;
   customerCode: string;
   customerName: string;
+  customerPhone?: string;
+  customerFax?: string;
+  customerEmail?: string;
   projectId?: string;
   projectName: string;
   attentionTo: string;
@@ -253,6 +351,7 @@ export interface Quotation {
   subtotal: number;
   taxRate: number;
   totalAmount: number;
+  generalTerms?: string[];
   lastModificationNote?: string;
   notes?: string;
   convertedOrderId?: string;
@@ -300,6 +399,8 @@ export interface SalesOrder {
   currency: CurrencyCode;
   orderDate: string;
   deliveryDate?: string;
+  deliveryLocation?: string;
+  deliveryNote?: string;
   items: LineItem[];
   subtotal: number;
   taxRate: number;
