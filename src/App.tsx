@@ -1,8 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signOut, updatePassword, type User } from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, query, where } from 'firebase/firestore';
-import { CheckCircle2, KeyRound, X } from 'lucide-react';
-import { auth, db, handleFirestoreError, OperationType } from './lib/firebase';
+import { CheckCircle2, KeyRound, RefreshCw, X } from 'lucide-react';
+import {
+  auth,
+  db,
+  ensureFirestoreOnline,
+  handleFirestoreError,
+  OperationType,
+} from './lib/firebase';
 import { bootstrapWorkspaceForUser, seedSampleOperationalData } from './lib/erpService';
 import {
   formatLoginHandle,
@@ -71,6 +77,38 @@ function AppShell() {
     }, 3500);
   };
 
+  const formatBootError = (err: unknown): string => {
+    const raw = err instanceof Error ? err.message : String(err || '');
+    const lower = raw.toLowerCase();
+    if (
+      lower.includes('client is offline') ||
+      lower.includes('unavailable') ||
+      lower.includes("backend didn't respond") ||
+      lower.includes('network')
+    ) {
+      return 'تعذر الاتصال بخادم قاعدة البيانات حالياً. يرجى التحقق من اتصال الإنترنت ثم الضغط على إعادة المحاولة.';
+    }
+    if (lower.includes('permission') || lower.includes('insufficient')) {
+      return 'تعذر الوصول إلى بيانات مساحة العمل بسبب صلاحيات الحساب. يرجى مراجعة مدير النظام.';
+    }
+    return raw || 'تعذر تهيئة مساحة العمل. يرجى المحاولة مرة أخرى.';
+  };
+
+  const runBootstrap = useCallback(async (u: User) => {
+    setBootLoading(true);
+    setBootError(null);
+    try {
+      await ensureFirestoreOnline();
+      const res = await bootstrapWorkspaceForUser(u);
+      setWorkspace(res.workspace);
+      setMember(res.member);
+    } catch (err) {
+      setBootError(formatBootError(err));
+    } finally {
+      setBootLoading(false);
+    }
+  }, []);
+
   // Auth Listener
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (u) => {
@@ -82,22 +120,10 @@ function AppShell() {
         setBootError(null);
         return;
       }
-      setBootLoading(true);
-      setBootError(null);
-      try {
-        const res = await bootstrapWorkspaceForUser(u);
-        setWorkspace(res.workspace);
-        setMember(res.member);
-      } catch (err) {
-        setBootError(
-          err instanceof Error ? err.message : 'تعذر تهيئة مساحة العمل. يرجى المحاولة مرة أخرى.'
-        );
-      } finally {
-        setBootLoading(false);
-      }
+      await runBootstrap(u);
     });
     return unsub;
-  }, []);
+  }, [runBootstrap]);
 
   // Live Firestore Subscriptions (Gated on authReady, user, workspace, and active member)
   const wsId = workspace?.id;
@@ -202,7 +228,33 @@ function AppShell() {
   }
 
   if (!workspace || !member) {
-    return <AuthGate errorMsg={bootError || 'تعذر تحميل مساحة العمل.'} />;
+    return (
+      <div dir="rtl" className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
+          <h2 className="text-lg font-bold text-slate-900">تعذر تحميل مساحة العمل</h2>
+          <p className="text-xs text-slate-600 leading-relaxed">
+            {bootError || 'تعذر الاتصال بقاعدة البيانات أو تحميل بيانات الحساب.'}
+          </p>
+          <div className="flex items-center justify-center gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={() => void runBootstrap(user)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>إعادة المحاولة</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => signOut(auth)}
+              className="px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+            >
+              تسجيل الخروج
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (!member.active) {

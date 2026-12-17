@@ -14,7 +14,13 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType, provisionSecondaryUser } from './firebase';
+import {
+  db,
+  ensureFirestoreOnline,
+  handleFirestoreError,
+  OperationType,
+  provisionSecondaryUser,
+} from './firebase';
 import {
   addDaysISO,
   CurrencyCode,
@@ -213,6 +219,35 @@ export const DEFAULT_STAGE_DEFINITIONS: {
 // ============================================================================
 // Workspace Bootstrap & Access Claiming
 // ============================================================================
+function isTransientOfflineError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code || '';
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    msg.includes('client is offline') ||
+    msg.includes('backend didn\'t respond') ||
+    msg.includes('network')
+  );
+}
+
+async function withNetworkRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+  await ensureFirestoreOnline();
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastError = err;
+      if (!isTransientOfflineError(err) || attempt === retries) {
+        throw err;
+      }
+      await ensureFirestoreOnline();
+      await new Promise((resolve) => setTimeout(resolve, 900 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
+
 export async function bootstrapWorkspaceForUser(user: User): Promise<{
   workspace: Workspace;
   member: WorkspaceMember;
@@ -228,7 +263,15 @@ export async function bootstrapWorkspaceForUser(user: User): Promise<{
       where('emailLower', '==', emailLower),
       limit(5)
     );
-    const accessSnap = await getDocs(accessQuery);
+    const accessSnap = await withNetworkRetry(async () => {
+      const snap = await getDocs(accessQuery);
+      if (snap.empty && snap.metadata.fromCache) {
+        throw Object.assign(new Error('Failed to get document because the client is offline.'), {
+          code: 'unavailable',
+        });
+      }
+      return snap;
+    });
     if (!accessSnap.empty) {
       const firstActive = accessSnap.docs.find((d) => d.data().active === true) || accessSnap.docs[0];
       matchedAccess = { id: firstActive.id, ...(firstActive.data() as Omit<WorkspaceAccess, 'id'>) };
@@ -315,7 +358,7 @@ export async function bootstrapWorkspaceForUser(user: User): Promise<{
   let targetWsId = defaultWsId;
 
   try {
-    const userSnap = await getDoc(userRef);
+    const userSnap = await withNetworkRetry(() => getDoc(userRef));
     if (userSnap.exists()) {
       targetWsId = (userSnap.data().activeWorkspaceId as string) || defaultWsId;
     }
