@@ -9,7 +9,11 @@ import {
   handleFirestoreError,
   OperationType,
 } from './lib/firebase';
-import { bootstrapWorkspaceForUser, seedSampleOperationalData } from './lib/erpService';
+import {
+  bootstrapWorkspaceForUser,
+  listWorkspaceAccessInvites,
+  seedSampleOperationalData,
+} from './lib/erpService';
 import {
   formatLoginHandle,
   hasPerm,
@@ -94,11 +98,13 @@ function AppShell() {
     return raw || 'تعذر تهيئة مساحة العمل. يرجى المحاولة مرة أخرى.';
   };
 
-  const runBootstrap = useCallback(async (u: User) => {
+  const runBootstrap = useCallback(async (u: User, forceOnline = false) => {
     setBootLoading(true);
     setBootError(null);
     try {
-      await ensureFirestoreOnline();
+      if (forceOnline) {
+        await ensureFirestoreOnline();
+      }
       const res = await bootstrapWorkspaceForUser(u);
       setWorkspace(res.workspace);
       setMember(res.member);
@@ -127,9 +133,11 @@ function AppShell() {
 
   // Live Firestore Subscriptions (Gated on authReady, user, workspace, and active member)
   const wsId = workspace?.id;
+  const wsOwnerId = workspace?.ownerId;
   const uid = user?.uid;
+  const userEmail = user?.email || '';
   const isMemberActive = Boolean(member?.active);
-  const canManageUsers = hasPerm(member, workspace?.ownerId, uid, 'canManageUsers');
+  const canManageUsers = hasPerm(member, wsOwnerId, uid, 'canManageUsers');
 
   useEffect(() => {
     if (!authReady || !uid || !wsId || !isMemberActive) return;
@@ -188,29 +196,43 @@ function AppShell() {
     };
   }, [authReady, uid, wsId, isMemberActive]);
 
-  // Separate subscription for email invites when user has user-management permission
+  const refreshInvites = useCallback(async () => {
+    if (!authReady || !uid || !wsId || !wsOwnerId || !isMemberActive || !canManageUsers) {
+      setInvites([]);
+      return;
+    }
+    const rows = await listWorkspaceAccessInvites({
+      workspaceId: wsId,
+      workspaceOwnerId: wsOwnerId,
+      uid,
+      userEmail,
+    });
+    setInvites(rows);
+  }, [authReady, uid, wsId, wsOwnerId, isMemberActive, canManageUsers, userEmail]);
+
+  // One-time / on-demand fetch for workspaceAccess invites (avoids Watch Target ID collisions)
   useEffect(() => {
-    if (!authReady || !uid || !wsId || !isMemberActive || !canManageUsers || !workspace) return;
-    const isWorkspaceOwner = uid === workspace.ownerId;
-    const isBootAdmin = user?.email === 's01279424716@gmail.com';
-
-    const q = isBootAdmin
-      ? query(collection(db, 'workspaceAccess'), where('workspaceId', '==', wsId), limit(100))
-      : isWorkspaceOwner
-      ? query(collection(db, 'workspaceAccess'), where('workspaceOwnerId', '==', uid), limit(100))
-      : query(collection(db, 'workspaceAccess'), where('invitedBy', '==', uid), limit(100));
-
-    return onSnapshot(
-      q,
-      (snap) => {
-        const rows = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<WorkspaceAccess, 'id'>) }))
-          .filter((r) => r.workspaceId === wsId);
-        setInvites(rows);
-      },
-      (err) => handleFirestoreError(err, OperationType.LIST, 'workspaceAccess')
-    );
-  }, [authReady, uid, wsId, isMemberActive, canManageUsers, workspace, user?.email]);
+    let cancelled = false;
+    if (!authReady || !uid || !wsId || !wsOwnerId || !isMemberActive || !canManageUsers) {
+      setInvites([]);
+      return;
+    }
+    listWorkspaceAccessInvites({
+      workspaceId: wsId,
+      workspaceOwnerId: wsOwnerId,
+      uid,
+      userEmail,
+    })
+      .then((rows) => {
+        if (!cancelled) setInvites(rows);
+      })
+      .catch(() => {
+        // Error is surfaced by handleFirestoreError inside listWorkspaceAccessInvites
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, uid, wsId, wsOwnerId, isMemberActive, canManageUsers, userEmail]);
 
   if (!authReady || bootLoading) {
     return (
@@ -238,7 +260,7 @@ function AppShell() {
           <div className="flex items-center justify-center gap-2.5 pt-2">
             <button
               type="button"
-              onClick={() => void runBootstrap(user)}
+              onClick={() => void runBootstrap(user, true)}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer whitespace-nowrap"
             >
               <RefreshCw className="w-3.5 h-3.5" />
@@ -506,6 +528,7 @@ function AppShell() {
               user={user}
               members={members}
               invites={invites}
+              onRefreshInvites={refreshInvites}
               onNotify={notify}
             />
           )}

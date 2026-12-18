@@ -37,6 +37,7 @@ interface UsersPermissionsViewProps {
   user: User;
   members: WorkspaceMember[];
   invites: WorkspaceAccess[];
+  onRefreshInvites?: () => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -54,6 +55,7 @@ export function UsersPermissionsView({
   user,
   members,
   invites,
+  onRefreshInvites,
   onNotify,
 }: UsersPermissionsViewProps) {
   const [showModal, setShowModal] = useState(false);
@@ -136,6 +138,7 @@ export function UsersPermissionsView({
           permissions,
           active,
         });
+        await onRefreshInvites?.();
         onNotify('تم تحديث صلاحيات المستخدم بنجاح');
         setShowModal(false);
       } else if (createMode === 'username') {
@@ -148,6 +151,7 @@ export function UsersPermissionsView({
           role,
           permissions,
         });
+        await onRefreshInvites?.();
         setCreatedCredentials({
           username: cleanUser,
           password: rawPass,
@@ -163,6 +167,7 @@ export function UsersPermissionsView({
           role,
           permissions,
         });
+        await onRefreshInvites?.();
         onNotify('تمت إضافة دعوة المستخدم عبر Google بنجاح');
         setShowModal(false);
       }
@@ -178,6 +183,7 @@ export function UsersPermissionsView({
     setSaving(true);
     try {
       await removeWorkspaceAccess(workspace.id, accessId, memberId);
+      await onRefreshInvites?.();
       onNotify('تمت إزالة صلاحية وصول المستخدم من مساحة العمل');
     } finally {
       setSaving(false);

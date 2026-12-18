@@ -231,7 +231,6 @@ function isTransientOfflineError(err: unknown): boolean {
 }
 
 async function withNetworkRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
-  await ensureFirestoreOnline();
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -561,6 +560,31 @@ export async function updateWorkspacePrintSettings(
 // ============================================================================
 // Users & Permissions (RBAC + Pre-Registered Username/Password Provisioning)
 // ============================================================================
+export async function listWorkspaceAccessInvites(params: {
+  workspaceId: string;
+  workspaceOwnerId: string;
+  uid: string;
+  userEmail: string;
+}): Promise<WorkspaceAccess[]> {
+  const { workspaceId, workspaceOwnerId, uid, userEmail } = params;
+  const isWorkspaceOwner = uid === workspaceOwnerId;
+  const isBootAdmin = userEmail === 's01279424716@gmail.com';
+  const q = isBootAdmin
+    ? query(collection(db, 'workspaceAccess'), where('workspaceId', '==', workspaceId), limit(100))
+    : isWorkspaceOwner
+    ? query(collection(db, 'workspaceAccess'), where('workspaceOwnerId', '==', uid), limit(100))
+    : query(collection(db, 'workspaceAccess'), where('invitedBy', '==', uid), limit(100));
+
+  try {
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<WorkspaceAccess, 'id'>) }))
+      .filter((r) => r.workspaceId === workspaceId);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'workspaceAccess');
+  }
+}
+
 export async function createPreRegisteredUser(
   workspace: Workspace,
   adminUser: User,
