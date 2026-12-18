@@ -2,10 +2,14 @@ import { useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ArrowLeftRight,
+  BookOpen,
+  BookmarkPlus,
   ChevronDown,
   ChevronUp,
   Clock,
+  Copy,
   Eye,
+  FileDown,
   FilePlus,
   FileText,
   History,
@@ -25,6 +29,7 @@ import {
   getValidityInfo,
   QUOTATION_STATUS_LABELS,
   todayISO,
+  type CatalogItem,
   type CurrencyCode,
   type Customer,
   type EngineeringDrawing,
@@ -45,9 +50,11 @@ import {
   fetchQuotationRevisions,
   updateQuotationStatus,
 } from '../lib/erpService';
+import { exportQuotationsToExcel } from '../lib/erpExcelExport';
 import { LineItemDrawingIndicator, QuickDrawingModal } from './QuickDrawingModal';
 import { TechnicalOfferModal } from './TechnicalOfferModal';
 import { QuotationPrintModal } from './QuotationPrintModal';
+import { CatalogPickerModal } from './CatalogPickerModal';
 
 interface QuotationsViewProps {
   workspaceId: string;
@@ -58,6 +65,8 @@ interface QuotationsViewProps {
   projects: Project[];
   stages: WorkflowStage[];
   drawings: EngineeringDrawing[];
+  catalogItems: CatalogItem[];
+  loadingCatalog?: boolean;
   searchQuery: string;
   canCreateEditQuotes: boolean;
   canApproveQuotes: boolean;
@@ -65,6 +74,15 @@ interface QuotationsViewProps {
   canManageDrawings: boolean;
   canManagePrintSettings: boolean;
   canDelete: boolean;
+  onSaveCatalogItem: (input: {
+    itemCode?: string;
+    description: string;
+    unit: string;
+    defaultPrice: number;
+    currency: CurrencyCode;
+    technicalOffer?: TechnicalOffer;
+  }) => Promise<void>;
+  onDeleteCatalogItem: (item: CatalogItem) => Promise<void>;
   onOpenCustomer: (customerId: string) => void;
   onOpenOrder: (orderId: string) => void;
   onNotify: (msg: string) => void;
@@ -79,6 +97,8 @@ export function QuotationsView({
   projects,
   stages,
   drawings,
+  catalogItems,
+  loadingCatalog,
   searchQuery,
   canCreateEditQuotes,
   canApproveQuotes,
@@ -86,6 +106,8 @@ export function QuotationsView({
   canManageDrawings,
   canManagePrintSettings,
   canDelete,
+  onSaveCatalogItem,
+  onDeleteCatalogItem,
   onOpenCustomer,
   onOpenOrder,
   onNotify,
@@ -101,6 +123,8 @@ export function QuotationsView({
     drawingId: string | null;
   } | null>(null);
   const [printQuotation, setPrintQuotation] = useState<Quotation | null>(null);
+  const [showCatalogPicker, setShowCatalogPicker] = useState(false);
+  const [savingCatalogIdx, setSavingCatalogIdx] = useState<number | null>(null);
 
   const [showEditorModal, setShowEditorModal] = useState(false);
   const [revisingQuote, setRevisingQuote] = useState<Quotation | null>(null);
@@ -232,6 +256,51 @@ export function QuotationsView({
     setShowEditorModal(true);
   };
 
+  const cloneTechOffer = (t?: TechnicalOffer): TechnicalOffer | undefined =>
+    t
+      ? {
+          ...t,
+          leftSpecs: t.leftSpecs.map((r) => ({ ...r })),
+          rightSpecs: t.rightSpecs.map((r) => ({ ...r })),
+          bomRows: t.bomRows.map((r) => ({ ...r })),
+        }
+      : undefined;
+
+  const openDuplicateModal = (q: Quotation) => {
+    setRevisingQuote(null);
+    setQuoteNumber(`QT-${new Date().getFullYear()}-${String(quotations.length + 1).padStart(3, '0')}`);
+    setCustomerId(q.customerId);
+    setCustomerPhone(q.customerPhone || '');
+    setCustomerFax(q.customerFax || '');
+    setCustomerEmail(q.customerEmail || '');
+    setProjectId(q.projectId || '');
+    setProjectName(q.projectName);
+    setAttentionTo(q.attentionTo);
+    setSalesRepName(q.salesRepName);
+    setCurrency(q.currency);
+    setIssueDate(todayISO());
+    setValidityDays(q.validityDays);
+    setStatus('sent');
+    setTaxRate(q.taxRate);
+    setItems(
+      q.items.map((it, idx) => ({
+        ...it,
+        id: `item_${Date.now()}_${idx + 1}`,
+        technicalOffer: cloneTechOffer(it.technicalOffer),
+      }))
+    );
+    setGeneralTerms(
+      q.generalTerms && q.generalTerms.length > 0
+        ? [...q.generalTerms]
+        : [...DEFAULT_QUOTATION_TERMS]
+    );
+    setShowTermsEditor(false);
+    setChangeReason('');
+    setNotes(q.notes || '');
+    setError(null);
+    setShowEditorModal(true);
+  };
+
   const openReviseModal = (q: Quotation) => {
     setRevisingQuote(q);
     setQuoteNumber(q.quoteNumber);
@@ -248,7 +317,7 @@ export function QuotationsView({
     setValidityDays(q.validityDays);
     setStatus(canApproveQuotes ? q.status : q.status === 'approved' ? 'sent' : q.status);
     setTaxRate(q.taxRate);
-    setItems(q.items.map((it) => ({ ...it })));
+    setItems(q.items.map((it) => ({ ...it, technicalOffer: cloneTechOffer(it.technicalOffer) })));
     setGeneralTerms(
       q.generalTerms && q.generalTerms.length > 0
         ? [...q.generalTerms]
@@ -259,6 +328,47 @@ export function QuotationsView({
     setNotes(q.notes || '');
     setError(null);
     setShowEditorModal(true);
+  };
+
+  const handleInsertCatalogItem = (cat: CatalogItem) => {
+    const newRow: LineItem = {
+      id: `item_${Date.now()}_${items.length + 1}`,
+      itemCode: cat.itemCode || '',
+      description: cat.description,
+      unit: cat.unit || 'عدد',
+      quantity: 1,
+      unitPrice: cat.defaultPrice || 0,
+      total: Number((cat.defaultPrice || 0).toFixed(2)),
+      technicalOffer: cloneTechOffer(cat.technicalOffer),
+    };
+    setItems((prev) => {
+      if (prev.length === 1 && !prev[0].description.trim()) {
+        return [newRow];
+      }
+      return [...prev, newRow];
+    });
+    onNotify(`تم إدراج «${cat.description}» من الكتالوج`);
+  };
+
+  const handleSaveRowToCatalog = async (idx: number) => {
+    const row = items[idx];
+    if (!row || !row.description.trim()) {
+      onNotify('يرجى إدخال وصف البند أولاً قبل الحفظ في الكتالوج');
+      return;
+    }
+    setSavingCatalogIdx(idx);
+    try {
+      await onSaveCatalogItem({
+        itemCode: row.itemCode,
+        description: row.description,
+        unit: row.unit,
+        defaultPrice: Number(row.unitPrice) || 0,
+        currency,
+        technicalOffer: row.technicalOffer,
+      });
+    } finally {
+      setSavingCatalogIdx(null);
+    }
   };
 
   const updateItemRow = (idx: number, patch: Partial<LineItem>) => {
@@ -376,7 +486,7 @@ export function QuotationsView({
   };
 
   const handleStatusChange = async (q: Quotation, newStatus: QuotationStatus) => {
-    await updateQuotationStatus(workspaceId, q.id, newStatus);
+    await updateQuotationStatus(workspaceId, q.id, newStatus, user, q.quoteNumber);
     onNotify(`تم تحديث حالة العرض إلى: ${QUOTATION_STATUS_LABELS[newStatus]}`);
   };
 
@@ -424,7 +534,7 @@ export function QuotationsView({
   const handleDelete = async (q: Quotation) => {
     setSaving(true);
     try {
-      await deleteQuotation(workspaceId, q.id);
+      await deleteQuotation(workspaceId, q.id, user, q.quoteNumber);
       onNotify('تم حذف عرض السعر');
     } finally {
       setSaving(false);
@@ -488,16 +598,30 @@ export function QuotationsView({
           </select>
         </div>
 
-        {canCreateEditQuotes && (
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer whitespace-nowrap"
+            onClick={() => {
+              exportQuotationsToExcel(filteredQuotations);
+              onNotify('تم تصدير عروض الأسعار إلى ملف إكسيل');
+            }}
+            disabled={filteredQuotations.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
-            <span>عرض سعر جديد</span>
+            <FileDown className="w-3.5 h-3.5" />
+            <span>تصدير إكسيل</span>
           </button>
-        )}
+          {canCreateEditQuotes && (
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>عرض سعر جديد</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Quotations Table */}
@@ -645,6 +769,16 @@ export function QuotationsView({
                         >
                           <History className="w-4 h-4" />
                         </button>
+                        {canCreateEditQuotes && (
+                          <button
+                            type="button"
+                            onClick={() => openDuplicateModal(q)}
+                            className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded cursor-pointer"
+                            title="تكرار عرض السعر بكافة بنوده وعروضه الفنية"
+                          >
+                            <Copy className="w-4 h-4" />
+                          </button>
+                        )}
                         {canCreateEditQuotes && q.status !== 'converted' && (
                           <button
                             type="button"
@@ -887,16 +1021,26 @@ export function QuotationsView({
 
               {/* Line Items Table */}
               <div>
-                <div className="flex items-center justify-between mb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <label className="text-xs font-semibold text-slate-800">بنود وأسعار عرض السعر والعروض الفنية</label>
-                  <button
-                    type="button"
-                    onClick={addItemRow}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-800 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>إضافة بند</span>
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowCatalogPicker(true)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900 cursor-pointer"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>إضافة من الكتالوج ({catalogItems.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={addItemRow}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-800 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>إضافة بند</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="border border-slate-200 rounded-lg overflow-x-auto">
                   <table className="w-full text-right text-xs">
@@ -909,7 +1053,7 @@ export function QuotationsView({
                         <th className="py-2 px-2 w-28">سعر الوحدة</th>
                         <th className="py-2 px-2 w-28 text-left">الإجمالي</th>
                         <th className="py-2 px-2 w-32 text-center">العرض الفني</th>
-                        <th className="py-2 px-2 w-9"></th>
+                        <th className="py-2 px-2 w-16 text-center">كتالوج</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
@@ -980,15 +1124,26 @@ export function QuotationsView({
                             </button>
                           </td>
                           <td className="p-2 text-center">
-                            {items.length > 1 && (
+                            <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => removeItemRow(idx)}
-                                className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                                disabled={savingCatalogIdx === idx}
+                                onClick={() => handleSaveRowToCatalog(idx)}
+                                className="p-1 text-slate-500 hover:text-indigo-700 rounded cursor-pointer disabled:opacity-40"
+                                title="حفظ البند وعرضه الفني في الكتالوج"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <BookmarkPlus className="w-3.5 h-3.5" />
                               </button>
-                            )}
+                              {items.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeItemRow(idx)}
+                                  className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1265,6 +1420,19 @@ export function QuotationsView({
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
+                  {canCreateEditQuotes && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDetailQuotationId(null);
+                        openDuplicateModal(detailQuotation);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>تكرار العرض</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setPrintQuotation(detailQuotation)}
@@ -1419,6 +1587,17 @@ export function QuotationsView({
           onClose={() => setTechOfferTargetIdx(null)}
         />
       )}
+
+      <CatalogPickerModal
+        isOpen={showCatalogPicker}
+        onClose={() => setShowCatalogPicker(false)}
+        items={catalogItems}
+        loading={loadingCatalog}
+        canDelete={canDelete}
+        currentUid={user.uid}
+        onSelect={handleInsertCatalogItem}
+        onDelete={onDeleteCatalogItem}
+      />
       </div>
 
       {printQuotation && (

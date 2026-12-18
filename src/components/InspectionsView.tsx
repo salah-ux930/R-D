@@ -17,6 +17,7 @@ import {
   type InspectionResult,
   type InspectionRevision,
   type SalesOrder,
+  type Workspace,
 } from '../types/erp';
 import {
   createInspectionReport,
@@ -24,14 +25,17 @@ import {
   deleteInspectionReport,
   fetchInspectionRevisions,
 } from '../lib/erpService';
+import { InspectionPrintModal } from './InspectionPrintModal';
 
 interface InspectionsViewProps {
   workspaceId: string;
+  workspace: Workspace;
   user: User;
   inspections: InspectionReport[];
   orders: SalesOrder[];
   searchQuery: string;
   canManageInspections: boolean;
+  canManagePrintSettings: boolean;
   canDelete: boolean;
   onOpenOrder: (orderId: string) => void;
   onNotify: (msg: string) => void;
@@ -39,11 +43,13 @@ interface InspectionsViewProps {
 
 export function InspectionsView({
   workspaceId,
+  workspace,
   user,
   inspections,
   orders,
   searchQuery,
   canManageInspections,
+  canManagePrintSettings,
   canDelete,
   onOpenOrder,
   onNotify,
@@ -226,8 +232,8 @@ export function InspectionsView({
     }
   };
 
-  const handleDelete = async (id: string) => {
-    await deleteInspectionReport(workspaceId, id);
+  const handleDelete = async (rep: InspectionReport) => {
+    await deleteInspectionReport(workspaceId, rep.id, user, rep.reportNumber);
     onNotify('تم حذف محضر الفحص');
   };
 
@@ -367,7 +373,7 @@ export function InspectionsView({
                         {canDelete && (
                           <button
                             type="button"
-                            onClick={() => handleDelete(rep.id)}
+                            onClick={() => handleDelete(rep)}
                             className="p-1.5 text-slate-400 hover:text-rose-600 rounded cursor-pointer"
                             title="حذف المحضر"
                           >
@@ -677,91 +683,15 @@ export function InspectionsView({
         </div>
       )}
 
-      {/* Printable Report Preview Modal */}
+      {/* Printable Official Inspection Report Modal */}
       {printReport && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white border border-slate-200 rounded-xl max-w-3xl w-full p-8 space-y-6">
-            <div className="no-print flex items-center justify-between pb-4 border-b border-slate-200">
-              <h3 className="text-sm font-bold text-slate-900">معاينة طباعة محضر الفحص</h3>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>طباعة المحضر</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintReport(null)}
-                  className="px-3 py-2 text-xs text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-                >
-                  إغلاق
-                </button>
-              </div>
-            </div>
-
-            <div className="space-y-6 text-right">
-              <div className="flex items-start justify-between border-b-2 border-slate-900 pb-4">
-                <div>
-                  <h2 className="text-xl font-bold text-slate-900">محضر فحص واستلام فني</h2>
-                  <p className="text-xs text-slate-600 mt-1">
-                    رقم المحضر: <span className="font-mono font-bold">{printReport.reportNumber}</span> · الإصدار:{' '}
-                    <span className="font-mono font-bold">V{printReport.currentVersion}</span>
-                  </p>
-                </div>
-                <div className="text-left text-xs text-slate-600">
-                  <p>تاريخ الفحص: <span className="font-mono">{printReport.inspectionDate}</span></p>
-                  <p className="mt-1">النتيجة: <strong className="text-slate-900">{INSPECTION_RESULT_LABELS[printReport.result]}</strong></p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-4 text-xs bg-slate-50 p-4 rounded-lg border border-slate-200">
-                <div><span className="text-slate-500">العميل:</span> <strong>{printReport.customerName}</strong></div>
-                <div><span className="text-slate-500">رقم أمر البيع:</span> <strong className="font-mono">{printReport.orderNumber}</strong></div>
-                <div><span className="text-slate-500">المشروع:</span> <strong>{printReport.projectName}</strong></div>
-                <div><span className="text-slate-500">مهندس الفحص:</span> <strong>{printReport.inspectorName}</strong></div>
-              </div>
-
-              <table className="w-full text-right text-xs border border-slate-300">
-                <thead className="bg-slate-100 border-b border-slate-300">
-                  <tr>
-                    <th className="py-2 px-3 border-l border-slate-300">البند / الصنف</th>
-                    <th className="py-2 px-3 border-l border-slate-300">المطلوب</th>
-                    <th className="py-2 px-3 border-l border-slate-300">المفحوص</th>
-                    <th className="py-2 px-3 border-l border-slate-300">المقبول</th>
-                    <th className="py-2 px-3 border-l border-slate-300">المرفوض</th>
-                    <th className="py-2 px-3">ملاحظات</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {printReport.checklistItems.map((it) => (
-                    <tr key={it.id}>
-                      <td className="py-2 px-3 border-l border-slate-200 font-medium">{it.itemName}</td>
-                      <td className="py-2 px-3 border-l border-slate-200 font-mono tabular-nums">{it.orderedQty}</td>
-                      <td className="py-2 px-3 border-l border-slate-200 font-mono tabular-nums">{it.inspectedQty}</td>
-                      <td className="py-2 px-3 border-l border-slate-200 font-mono tabular-nums">{it.acceptedQty}</td>
-                      <td className="py-2 px-3 border-l border-slate-200 font-mono tabular-nums">{it.rejectedQty}</td>
-                      <td className="py-2 px-3">{it.remarks || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              {printReport.notes && (
-                <div className="text-xs text-slate-700 border border-slate-200 rounded-lg p-3">
-                  <strong>ملاحظات الفحص:</strong> {printReport.notes}
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 gap-8 pt-8 text-xs text-slate-700">
-                <div className="border-t border-slate-300 pt-2">توقيع مهندس الفحص والجودة: {printReport.inspectorName}</div>
-                <div className="border-t border-slate-300 pt-2">اعتماد ممثل العميل / الاستشاري:</div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <InspectionPrintModal
+          report={printReport}
+          workspace={workspace}
+          canManagePrintSettings={canManagePrintSettings}
+          onClose={() => setPrintReport(null)}
+          onNotify={onNotify}
+        />
       )}
     </div>
   );

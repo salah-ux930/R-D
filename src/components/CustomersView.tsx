@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import {
   ArrowRight,
   CreditCard,
+  FileDown,
   FolderPlus,
   Pencil,
   Plus,
@@ -33,6 +34,7 @@ import {
   recordCustomerPayment,
   updateCustomer,
 } from '../lib/erpService';
+import { exportCustomersToExcel } from '../lib/erpExcelExport';
 
 interface CustomersViewProps {
   workspaceId: string;
@@ -163,17 +165,22 @@ export function CustomersView({
     setError(null);
     try {
       if (editingCustomer) {
-        await updateCustomer(workspaceId, editingCustomer.id, {
-          code: cCode,
-          name: cName,
-          salesRepName: cSalesRep,
-          contactPerson: cContact,
-          phone: cPhone,
-          email: cEmail,
-          address: cAddress,
-          currency: cCurrency,
-          notes: cNotes,
-        });
+        await updateCustomer(
+          workspaceId,
+          editingCustomer.id,
+          {
+            code: cCode,
+            name: cName,
+            salesRepName: cSalesRep,
+            contactPerson: cContact,
+            phone: cPhone,
+            email: cEmail,
+            address: cAddress,
+            currency: cCurrency,
+            notes: cNotes,
+          },
+          user
+        );
         onNotify('تم تحديث بيانات العميل');
       } else {
         const newId = await createCustomer(workspaceId, user, {
@@ -283,7 +290,7 @@ export function CustomersView({
   const handleDeleteCustomer = async (cust: Customer) => {
     setSaving(true);
     try {
-      await deleteCustomer(workspaceId, cust.id);
+      await deleteCustomer(workspaceId, cust.id, user);
       if (selectedCustomerId === cust.id) onSelectCustomer(null);
       onNotify('تم حذف ملف العميل');
     } finally {
@@ -950,16 +957,30 @@ export function CustomersView({
         <p className="text-xs text-slate-500">
           إجمالي العملاء المسجلين: <span className="font-mono font-semibold text-slate-900">{filteredCustomers.length}</span> · انقر على اسم العميل لفتح ملفه الشامل والمشاريع والأرصدة
         </p>
-        {canManageCustomers && (
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={openCreateCustomer}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer whitespace-nowrap"
+            onClick={() => {
+              exportCustomersToExcel(filteredCustomers, payments);
+              onNotify('تم تصدير دليل العملاء والمدفوعات إلى إكسيل');
+            }}
+            disabled={filteredCustomers.length === 0}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" />
-            <span>عميل جديد</span>
+            <FileDown className="w-3.5 h-3.5" />
+            <span>تصدير إكسيل</span>
           </button>
-        )}
+          {canManageCustomers && (
+            <button
+              type="button"
+              onClick={openCreateCustomer}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span>عميل جديد</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">

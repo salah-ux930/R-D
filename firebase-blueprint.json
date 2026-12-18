@@ -375,6 +375,43 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["workspaceId", "customerId", "amount", "currency", "paymentDate", "method", "createdBy", "createdByName", "createdAt"]
+    },
+    "CatalogItem": {
+      "title": "CatalogItem",
+      "description": "Reusable catalog line item with optional technical offer template.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemCode": { "type": "string", "maxLength": 40 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "unit": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "defaultPrice": { "type": "number" },
+        "currency": { "type": "string", "enum": ["EGP", "SAR", "USD", "EUR"] },
+        "technicalOffer": { "type": "object" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "description", "unit", "defaultPrice", "currency", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable operational audit log entry.",
+      "type": "object",
+      "properties": {
+        "workspaceId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "entityType": { "type": "string", "enum": ["customer", "project", "payment", "quotation", "sales_order", "drawing", "inspection", "catalog", "user", "stage", "workspace"] },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entityLabel": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "details": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["workspaceId", "actorUid", "actorName", "actorEmail", "entityType", "entityId", "entityLabel", "action", "details", "createdAt"]
     }
   },
   "firestore": {
@@ -441,6 +478,14 @@
     "/workspaces/{workspaceId}/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/CustomerPayment" },
       "description": "Customer payments and balance ledger."
+    },
+    "/workspaces/{workspaceId}/catalogItems/{itemId}": {
+      "schema": { "$ref": "#/entities/CatalogItem" },
+      "description": "Reusable catalog line items and technical offer templates."
+    },
+    "/workspaces/{workspaceId}/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Append-only workspace activity and audit trail."
     }
   }
 }

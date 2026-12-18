@@ -551,6 +551,62 @@ export interface CustomerPayment {
   createdAt?: Timestamp;
 }
 
+export interface CatalogItem {
+  id: string;
+  workspaceId: string;
+  itemCode?: string;
+  description: string;
+  unit: string;
+  defaultPrice: number;
+  currency: CurrencyCode;
+  technicalOffer?: TechnicalOffer;
+  createdBy: string;
+  createdByName: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export type ActivityEntityType =
+  | 'customer'
+  | 'project'
+  | 'payment'
+  | 'quotation'
+  | 'sales_order'
+  | 'drawing'
+  | 'inspection'
+  | 'catalog'
+  | 'user'
+  | 'stage'
+  | 'workspace';
+
+export interface ActivityLog {
+  id: string;
+  workspaceId: string;
+  actorUid: string;
+  actorName: string;
+  actorEmail: string;
+  entityType: ActivityEntityType;
+  entityId: string;
+  entityLabel: string;
+  action: string;
+  details: string;
+  createdAt?: Timestamp;
+}
+
+export const ACTIVITY_ENTITY_LABELS: Record<ActivityEntityType, string> = {
+  customer: 'العملاء',
+  project: 'المشاريع',
+  payment: 'المدفوعات',
+  quotation: 'عروض الأسعار',
+  sales_order: 'أوامر البيع',
+  drawing: 'الرسومات الهندسية',
+  inspection: 'محاضر الفحص',
+  catalog: 'كتالوج البنود',
+  user: 'المستخدمون',
+  stage: 'مراحل العمل',
+  workspace: 'إعدادات النظام',
+};
+
 // ============================================================================
 // Formatting & Domain Helpers
 // ============================================================================

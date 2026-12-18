@@ -498,6 +498,37 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidCatalogItem(data, workspaceId) {
+      return data.keys().hasAll(['workspaceId', 'description', 'unit', 'defaultPrice', 'currency', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['workspaceId', 'itemCode', 'description', 'unit', 'defaultPrice', 'currency', 'technicalOffer', 'createdBy', 'createdByName', 'createdAt', 'updatedAt']) &&
+        data.workspaceId == workspaceId &&
+        (!('itemCode' in data) || isStr(data.itemCode, 0, 40)) &&
+        isStr(data.description, 1, 240) &&
+        isStr(data.unit, 1, 40) &&
+        data.defaultPrice is number && data.defaultPrice >= 0 &&
+        isValidCurrency(data.currency) &&
+        (!('technicalOffer' in data) || data.technicalOffer is map) &&
+        isValidId(data.createdBy) &&
+        isStr(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data, workspaceId) {
+      return data.keys().hasAll(['workspaceId', 'actorUid', 'actorName', 'actorEmail', 'entityType', 'entityId', 'entityLabel', 'action', 'details', 'createdAt']) &&
+        data.keys().hasOnly(['workspaceId', 'actorUid', 'actorName', 'actorEmail', 'entityType', 'entityId', 'entityLabel', 'action', 'details', 'createdAt']) &&
+        data.workspaceId == workspaceId &&
+        isValidId(data.actorUid) &&
+        isStr(data.actorName, 1, 120) &&
+        isStr(data.actorEmail, 3, 160) &&
+        data.entityType in ['customer', 'project', 'payment', 'quotation', 'sales_order', 'drawing', 'inspection', 'catalog', 'user', 'stage', 'workspace'] &&
+        isStr(data.entityId, 1, 128) &&
+        isStr(data.entityLabel, 1, 180) &&
+        isStr(data.action, 1, 80) &&
+        isStr(data.details, 0, 600) &&
+        data.createdAt is timestamp;
+    }
+
     // =========================================================================
     // Collections & Rules
     // =========================================================================
@@ -877,6 +908,41 @@ service cloud.firestore {
           incoming().createdBy == request.auth.uid &&
           incoming().createdAt == request.time;
         allow update, delete: if isValidId(workspaceId) && isValidId(paymentId) && isAdmin();
+      }
+
+      // Reusable Item Catalog
+      match /catalogItems/{itemId} {
+        allow get: if isValidId(workspaceId) && isValidId(itemId) && isWorkspaceMember(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceMember(workspaceId) && resource.data.workspaceId == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(itemId) &&
+          (hasPerm(workspaceId, 'canCreateEditQuotes') || hasPerm(workspaceId, 'canCreateEditOrders')) &&
+          isValidCatalogItem(incoming(), workspaceId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(workspaceId) && isValidId(itemId) &&
+          (hasPerm(workspaceId, 'canCreateEditQuotes') || hasPerm(workspaceId, 'canCreateEditOrders')) &&
+          isValidCatalogItem(incoming(), workspaceId) &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdBy == existing().createdBy &&
+          incoming().createdByName == existing().createdByName &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+        allow delete: if isValidId(workspaceId) && isValidId(itemId) && (
+          hasPerm(workspaceId, 'canDeleteRecords') ||
+          (existing().createdBy == request.auth.uid && (hasPerm(workspaceId, 'canCreateEditQuotes') || hasPerm(workspaceId, 'canCreateEditOrders')))
+        );
+      }
+
+      // Append-Only Activity & Audit Logs
+      match /activityLogs/{logId} {
+        allow get: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceMember(workspaceId);
+        allow list: if isValidId(workspaceId) && isWorkspaceMember(workspaceId) && resource.data.workspaceId == workspaceId;
+        allow create: if isValidId(workspaceId) && isValidId(logId) && isWorkspaceMember(workspaceId) &&
+          isValidActivityLog(incoming(), workspaceId) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time;
+        allow update, delete: if false;
       }
     }
   }

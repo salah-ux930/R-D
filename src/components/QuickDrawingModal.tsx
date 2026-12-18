@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ExternalLink, History, PenTool, Plus, X } from 'lucide-react';
+import { Copy, Eye, FolderOpen, History, PenTool, Plus, Upload, X } from 'lucide-react';
 import {
   DRAWING_STATUS_LABELS,
   todayISO,
@@ -16,6 +16,14 @@ import {
   createDrawingRevision,
   fetchDrawingRevisions,
 } from '../lib/erpService';
+import {
+  copyTextToClipboard,
+  getLinkedFolderStatus,
+  registerSessionFiles,
+  subscribeLocalFolderChange,
+  type FolderFileEntry,
+} from '../lib/localDrawingsFolder';
+import { DrawingFilePreviewModal } from './DrawingFilePreviewModal';
 
 interface LineItemDrawingIndicatorProps {
   drawing: EngineeringDrawing | undefined;
@@ -135,6 +143,28 @@ export function QuickDrawingModal({
 
   const [revisions, setRevisions] = useState<DrawingRevision[]>([]);
   const [loadingRevisions, setLoadingRevisions] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [folderFiles, setFolderFiles] = useState<FolderFileEntry[]>([]);
+  const [folderName, setFolderName] = useState<string | null>(null);
+  const [showFolderPick, setShowFolderPick] = useState(false);
+  const singleFileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    const syncFolder = () => {
+      getLinkedFolderStatus(workspaceId).then(({ state, files }) => {
+        if (!active) return;
+        setFolderName(state?.folderName || null);
+        setFolderFiles(files);
+      });
+    };
+    syncFolder();
+    const unsub = subscribeLocalFolderChange(syncFolder);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [workspaceId]);
 
   useEffect(() => {
     if (!drawing) return;
@@ -268,16 +298,29 @@ export function QuickDrawingModal({
                   <span>تاريخ الاعتماد: {drawing.approvedDate || '—'}</span>
                 </div>
                 {drawing.fileUrl && (
-                  <div className="pt-1">
-                    <a
-                      href={drawing.fileUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-blue-700 font-medium hover:underline"
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-white bg-blue-700 rounded hover:bg-blue-800 cursor-pointer"
                     >
-                      <span>فتح ملف الرسم الخارجي</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
+                      <Eye className="w-3.5 h-3.5" />
+                      <span>فتح / معاينة الرسم</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await copyTextToClipboard(drawing.fileUrl || '');
+                        if (ok) onNotify('تم نسخ مسار ملف الرسم');
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-50 cursor-pointer"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>نسخ المسار</span>
+                    </button>
+                    <span className="text-[11px] font-mono text-slate-500 truncate max-w-xs" dir="ltr">
+                      {drawing.fileUrl}
+                    </span>
                   </div>
                 )}
               </div>
@@ -395,15 +438,69 @@ export function QuickDrawingModal({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">رابط ملف الرسم (PDF / CAD)</label>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-medium text-slate-700">
+                      مسار أو رابط ملف الرسم (مجلد محلي / شبكة داخلية / رابط PDF أو CAD)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {folderFiles.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setShowFolderPick((v) => !v)}
+                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                        >
+                          <FolderOpen className="w-3 h-3" />
+                          <span>اختيار من ({folderName})</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => singleFileInputRef.current?.click()}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 hover:text-slate-900 hover:underline cursor-pointer"
+                      >
+                        <Upload className="w-3 h-3" />
+                        <span>إرفاق ملف من الجهاز</span>
+                      </button>
+                      <input
+                        ref={singleFileInputRef}
+                        type="file"
+                        className="hidden"
+                        onChange={(e) => {
+                          const picked = e.target.files?.[0];
+                          if (!picked) return;
+                          registerSessionFiles(workspaceId, [picked]);
+                          setFileUrl(picked.name);
+                          e.target.value = '';
+                        }}
+                      />
+                    </div>
+                  </div>
                   <input
-                    type="url"
+                    type="text"
+                    dir="ltr"
                     value={fileUrl}
                     onChange={(e) => setFileUrl(e.target.value)}
-                    placeholder="https://..."
+                    placeholder="DWG-101.pdf  أو  \\Server\Drawings\...  أو  https://..."
                     className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-blue-600"
                   />
+                  {showFolderPick && folderFiles.length > 0 && (
+                    <select
+                      value=""
+                      onChange={(e) => {
+                        if (e.target.value) setFileUrl(e.target.value);
+                        setShowFolderPick(false);
+                      }}
+                      className="w-full px-2.5 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg font-mono"
+                    >
+                      <option value="">اختر ملفاً من المجلد المرتبط ({folderFiles.length})...</option>
+                      {folderFiles.map((f) => (
+                        <option key={f.relativePath} value={f.relativePath}>
+                          {f.relativePath}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
 
                 {isEditing && (
@@ -505,6 +602,17 @@ export function QuickDrawingModal({
           )}
         </div>
       </div>
+
+      {drawing?.fileUrl && (
+        <DrawingFilePreviewModal
+          isOpen={previewOpen}
+          onClose={() => setPreviewOpen(false)}
+          workspaceId={workspaceId}
+          title={drawing.title}
+          code={drawing.drawingCode}
+          fileUrl={drawing.fileUrl}
+        />
+      )}
     </div>
   );
 }

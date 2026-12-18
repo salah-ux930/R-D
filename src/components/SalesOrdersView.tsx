@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  BookOpen,
+  BookmarkPlus,
   ClipboardCheck,
+  Copy,
+  FileDown,
   FileText,
   GitBranch,
   History,
@@ -23,6 +27,7 @@ import {
   INSPECTION_RESULT_LABELS,
   STAGE_COLOR_CLASSES,
   todayISO,
+  type CatalogItem,
   type CurrencyCode,
   type Customer,
   type EngineeringDrawing,
@@ -42,10 +47,12 @@ import {
   fetchOrderRevisions,
   moveOrderStage,
 } from '../lib/erpService';
+import { exportSalesOrdersToExcel } from '../lib/erpExcelExport';
 import type { NavSection } from './Sidebar';
 import { LineItemDrawingIndicator, QuickDrawingModal } from './QuickDrawingModal';
 import { TechnicalOfferModal } from './TechnicalOfferModal';
 import { SalesOrderPrintModal } from './SalesOrderPrintModal';
+import { CatalogPickerModal } from './CatalogPickerModal';
 
 interface SalesOrdersViewProps {
   workspaceId: string;
@@ -57,6 +64,8 @@ interface SalesOrdersViewProps {
   projects: Project[];
   drawings: EngineeringDrawing[];
   inspections: InspectionReport[];
+  catalogItems: CatalogItem[];
+  loadingCatalog?: boolean;
   selectedOrderId: string | null;
   onSelectOrder: (id: string | null) => void;
   searchQuery: string;
@@ -66,6 +75,15 @@ interface SalesOrdersViewProps {
   canManageDrawings: boolean;
   canManagePrintSettings: boolean;
   canDelete: boolean;
+  onSaveCatalogItem: (input: {
+    itemCode?: string;
+    description: string;
+    unit: string;
+    defaultPrice: number;
+    currency: CurrencyCode;
+    technicalOffer?: TechnicalOffer;
+  }) => Promise<void>;
+  onDeleteCatalogItem: (item: CatalogItem) => Promise<void>;
   onOpenStagesManager: () => void;
   onOpenCustomer: (customerId: string) => void;
   onNavigateSection: (section: NavSection) => void;
@@ -82,6 +100,8 @@ export function SalesOrdersView({
   projects,
   drawings,
   inspections,
+  catalogItems,
+  loadingCatalog,
   selectedOrderId,
   onSelectOrder,
   searchQuery,
@@ -91,6 +111,8 @@ export function SalesOrdersView({
   canManageDrawings,
   canManagePrintSettings,
   canDelete,
+  onSaveCatalogItem,
+  onDeleteCatalogItem,
   onOpenStagesManager,
   onOpenCustomer,
   onNavigateSection,
@@ -105,6 +127,8 @@ export function SalesOrdersView({
     drawingId: string | null;
   } | null>(null);
   const [printOrder, setPrintOrder] = useState<SalesOrder | null>(null);
+  const [showCatalogPicker, setShowCatalogPicker] = useState(false);
+  const [savingCatalogIdx, setSavingCatalogIdx] = useState<number | null>(null);
 
   const [showEditor, setShowEditor] = useState(false);
   const [revisingOrder, setRevisingOrder] = useState<SalesOrder | null>(null);
@@ -202,6 +226,44 @@ export function SalesOrdersView({
     setShowEditor(true);
   };
 
+  const cloneTechOffer = (t?: TechnicalOffer): TechnicalOffer | undefined =>
+    t
+      ? {
+          ...t,
+          leftSpecs: t.leftSpecs.map((r) => ({ ...r })),
+          rightSpecs: t.rightSpecs.map((r) => ({ ...r })),
+          bomRows: t.bomRows.map((r) => ({ ...r })),
+        }
+      : undefined;
+
+  const openDuplicateModal = (o: SalesOrder) => {
+    setRevisingOrder(null);
+    setOrderNumber(`SO-${new Date().getFullYear()}-${String(orders.length + 1).padStart(3, '0')}`);
+    setCustomerId(o.customerId);
+    setProjectId(o.projectId || '');
+    setProjectName(o.projectName);
+    setAttentionTo(o.attentionTo);
+    setSalesRepName(o.salesRepName);
+    setStageId(sortedStages[0]?.id || o.stageId);
+    setCurrency(o.currency);
+    setOrderDate(todayISO());
+    setDeliveryDate(addDaysISO(todayISO(), 21));
+    setDeliveryLocation(o.deliveryLocation || '');
+    setDeliveryNote(o.deliveryNote || '');
+    setTaxRate(o.taxRate);
+    setItems(
+      o.items.map((it, idx) => ({
+        ...it,
+        id: `item_${Date.now()}_${idx + 1}`,
+        technicalOffer: cloneTechOffer(it.technicalOffer),
+      }))
+    );
+    setChangeNote('');
+    setNotes(o.notes || '');
+    setError(null);
+    setShowEditor(true);
+  };
+
   const openReviseModal = (o: SalesOrder) => {
     setRevisingOrder(o);
     setOrderNumber(o.orderNumber);
@@ -217,11 +279,52 @@ export function SalesOrdersView({
     setDeliveryLocation(o.deliveryLocation || '');
     setDeliveryNote(o.deliveryNote || '');
     setTaxRate(o.taxRate);
-    setItems(o.items.map((it) => ({ ...it })));
+    setItems(o.items.map((it) => ({ ...it, technicalOffer: cloneTechOffer(it.technicalOffer) })));
     setChangeNote('');
     setNotes(o.notes || '');
     setError(null);
     setShowEditor(true);
+  };
+
+  const handleInsertCatalogItem = (cat: CatalogItem) => {
+    const newRow: LineItem = {
+      id: `item_${Date.now()}_${items.length + 1}`,
+      itemCode: cat.itemCode || '',
+      description: cat.description,
+      unit: cat.unit || 'عدد',
+      quantity: 1,
+      unitPrice: cat.defaultPrice || 0,
+      total: Number((cat.defaultPrice || 0).toFixed(2)),
+      technicalOffer: cloneTechOffer(cat.technicalOffer),
+    };
+    setItems((prev) => {
+      if (prev.length === 1 && !prev[0].description.trim()) {
+        return [newRow];
+      }
+      return [...prev, newRow];
+    });
+    onNotify(`تم إدراج «${cat.description}» من الكتالوج`);
+  };
+
+  const handleSaveRowToCatalog = async (idx: number) => {
+    const row = items[idx];
+    if (!row || !row.description.trim()) {
+      onNotify('يرجى إدخال وصف البند أولاً قبل الحفظ في الكتالوج');
+      return;
+    }
+    setSavingCatalogIdx(idx);
+    try {
+      await onSaveCatalogItem({
+        itemCode: row.itemCode,
+        description: row.description,
+        unit: row.unit,
+        defaultPrice: Number(row.unitPrice) || 0,
+        currency,
+        technicalOffer: row.technicalOffer,
+      });
+    } finally {
+      setSavingCatalogIdx(null);
+    }
   };
 
   const updateItemRow = (idx: number, patch: Partial<LineItem>) => {
@@ -322,8 +425,9 @@ export function SalesOrdersView({
 
   const handleStageChange = async (orderId: string, targetStageId: string) => {
     const st = sortedStages.find((s) => s.id === targetStageId);
+    const ord = orders.find((o) => o.id === orderId);
     if (!st) return;
-    await moveOrderStage(workspaceId, orderId, st);
+    await moveOrderStage(workspaceId, orderId, st, user, ord?.orderNumber);
     onNotify(`تم نقل أمر البيع إلى مرحلة: ${st.name}`);
   };
 
@@ -340,7 +444,7 @@ export function SalesOrdersView({
   };
 
   const handleDelete = async (o: SalesOrder) => {
-    await deleteSalesOrder(workspaceId, o);
+    await deleteSalesOrder(workspaceId, o, user);
     if (selectedOrderId === o.id) onSelectOrder(null);
     onNotify('تم حذف أمر البيع وتحديث رصيد العميل');
   };
@@ -398,7 +502,19 @@ export function SalesOrdersView({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              exportSalesOrdersToExcel(filteredOrders);
+              onNotify('تم تصدير أوامر البيع إلى ملف إكسيل');
+            }}
+            disabled={filteredOrders.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          >
+            <FileDown className="w-3.5 h-3.5" />
+            <span>تصدير إكسيل</span>
+          </button>
           {canManageStages && (
             <button
               type="button"
@@ -526,14 +642,24 @@ export function SalesOrdersView({
                             <Printer className="w-3.5 h-3.5" />
                           </button>
                           {canCreateEditOrders && (
-                            <button
-                              type="button"
-                              onClick={() => openReviseModal(o)}
-                              className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
-                              title="تعديل وإصدار نسخة جديدة"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openDuplicateModal(o)}
+                                className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 rounded cursor-pointer"
+                                title="تكرار أمر البيع بكافة بنوده وعروضه الفنية"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openReviseModal(o)}
+                                className="p-1.5 text-slate-500 hover:text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
+                                title="تعديل وإصدار نسخة جديدة"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            </>
                           )}
                           {canDelete && (
                             <button
@@ -744,6 +870,19 @@ export function SalesOrdersView({
               </div>
 
               <div className="flex items-center gap-2">
+                {canCreateEditOrders && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectOrder(null);
+                      openDuplicateModal(selectedOrder);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>تكرار الأمر</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPrintOrder(selectedOrder)}
@@ -1189,16 +1328,26 @@ export function SalesOrdersView({
 
               {/* Line items */}
               <div>
-                <div className="flex items-center justify-between mb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                   <label className="text-xs font-semibold text-slate-800">البنود والأكواد والأسعار</label>
-                  <button
-                    type="button"
-                    onClick={addItemRow}
-                    className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>إضافة بند</span>
-                  </button>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowCatalogPicker(true)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:text-indigo-900 cursor-pointer"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>إضافة من الكتالوج ({catalogItems.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={addItemRow}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>إضافة بند</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="border border-slate-200 rounded-lg overflow-x-auto">
                   <table className="w-full text-right text-xs">
@@ -1211,7 +1360,7 @@ export function SalesOrdersView({
                         <th className="py-2 px-2 w-28">السعر</th>
                         <th className="py-2 px-2 w-28 text-left">الإجمالي</th>
                         <th className="py-2 px-2 w-32 text-center">العرض الفني</th>
-                        <th className="py-2 px-2 w-9"></th>
+                        <th className="py-2 px-2 w-16 text-center">كتالوج</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
@@ -1281,15 +1430,26 @@ export function SalesOrdersView({
                             </button>
                           </td>
                           <td className="p-2 text-center">
-                            {items.length > 1 && (
+                            <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => removeItemRow(idx)}
-                                className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                                disabled={savingCatalogIdx === idx}
+                                onClick={() => handleSaveRowToCatalog(idx)}
+                                className="p-1 text-slate-500 hover:text-indigo-700 rounded cursor-pointer disabled:opacity-40"
+                                title="حفظ البند وعرضه الفني في الكتالوج"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <BookmarkPlus className="w-3.5 h-3.5" />
                               </button>
-                            )}
+                              {items.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeItemRow(idx)}
+                                  className="p-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}
@@ -1376,6 +1536,17 @@ export function SalesOrdersView({
           onClose={() => setTechOfferTargetIdx(null)}
         />
       )}
+
+      <CatalogPickerModal
+        isOpen={showCatalogPicker}
+        onClose={() => setShowCatalogPicker(false)}
+        items={catalogItems}
+        loading={loadingCatalog}
+        canDelete={canDelete}
+        currentUid={user.uid}
+        onSelect={handleInsertCatalogItem}
+        onDelete={onDeleteCatalogItem}
+      />
       </div>
 
       {printOrder && (

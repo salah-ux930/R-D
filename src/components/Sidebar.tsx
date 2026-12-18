@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   LogOut,
   PenTool,
+  ScrollText,
   ShoppingBag,
   Users,
   Shield,
@@ -21,6 +22,7 @@ export type NavSection =
   | 'orders'
   | 'drawings'
   | 'inspections'
+  | 'activity'
   | 'users';
 
 interface SidebarProps {
@@ -71,6 +73,7 @@ export function Sidebar({
     { id: 'orders', label: 'أوامر البيع', icon: ShoppingBag, count: counts.orders, visible: true },
     { id: 'drawings', label: 'الرسومات الهندسية', icon: PenTool, count: counts.drawings, visible: true },
     { id: 'inspections', label: 'محاضر الفحص', icon: ClipboardCheck, count: counts.inspections, visible: true },
+    { id: 'activity', label: 'سجل النشاط والتدقيق', icon: ScrollText, visible: true },
     { id: 'users', label: 'المستخدمون والصلاحيات', icon: Shield, visible: canManageUsers },
   ];
 

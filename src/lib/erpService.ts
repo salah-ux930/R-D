@@ -22,7 +22,10 @@ import {
   provisionSecondaryUser,
 } from './firebase';
 import {
+  ActivityEntityType,
+  ActivityLog,
   addDaysISO,
+  CatalogItem,
   CurrencyCode,
   Customer,
   CustomerPayment,
@@ -81,6 +84,170 @@ function actorInfo(user: User) {
   const rawName = user.displayName || formatLoginHandle(email) || 'مستخدم';
   const name = clampStr(rawName, 120);
   return { uid: user.uid, name, email };
+}
+
+export async function recordActivityLog(
+  workspaceId: string,
+  user: User | null | undefined,
+  entry: {
+    entityType: ActivityEntityType;
+    entityId: string;
+    entityLabel: string;
+    action: string;
+    details?: string;
+  }
+): Promise<void> {
+  if (!user || !workspaceId) return;
+  const actor = actorInfo(user);
+  const id = makeId('log');
+  try {
+    await setDoc(doc(db, 'workspaces', workspaceId, 'activityLogs', id), {
+      workspaceId,
+      actorUid: actor.uid,
+      actorName: actor.name,
+      actorEmail: actor.email,
+      entityType: entry.entityType,
+      entityId: clampStr(entry.entityId || 'workspace', 128) || 'workspace',
+      entityLabel: clampStr(entry.entityLabel || entry.action, 180) || entry.action,
+      action: clampStr(entry.action, 80) || 'تحديث',
+      details: clampStr(entry.details, 600),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.warn('Activity log write skipped:', err);
+  }
+}
+
+export async function fetchActivityLogs(
+  workspaceId: string,
+  maxRows = 250
+): Promise<ActivityLog[]> {
+  const path = `workspaces/${workspaceId}/activityLogs`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('workspaceId', '==', workspaceId),
+        limit(maxRows)
+      )
+    );
+    const rows = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<ActivityLog, 'id'>),
+    }));
+    rows.sort((a, b) => {
+      const ta = a.createdAt?.toMillis?.() ?? 0;
+      const tb = b.createdAt?.toMillis?.() ?? 0;
+      return tb - ta;
+    });
+    return rows;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchCatalogItems(workspaceId: string): Promise<CatalogItem[]> {
+  const path = `workspaces/${workspaceId}/catalogItems`;
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, path),
+        where('workspaceId', '==', workspaceId),
+        limit(300)
+      )
+    );
+    const rows = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Omit<CatalogItem, 'id'>),
+    }));
+    rows.sort((a, b) => a.description.localeCompare(b.description, 'ar'));
+    return rows;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function saveCatalogItem(
+  workspaceId: string,
+  user: User,
+  input: {
+    id?: string;
+    itemCode?: string;
+    description: string;
+    unit: string;
+    defaultPrice: number;
+    currency: CurrencyCode;
+    technicalOffer?: TechnicalOffer;
+  }
+): Promise<string> {
+  const actor = actorInfo(user);
+  const id = input.id || makeId('cat');
+  const path = `workspaces/${workspaceId}/catalogItems/${id}`;
+  const description = clampStr(input.description, 240);
+  if (!description) {
+    throw new Error('يرجى إدخال وصف البند قبل حفظه في الكتالوج.');
+  }
+  const tech = sanitizeTechnicalOffer(input.technicalOffer);
+  const payload = {
+    workspaceId,
+    itemCode: clampStr(input.itemCode, 40),
+    description,
+    unit: clampStr(input.unit || 'عدد', 40) || 'عدد',
+    defaultPrice: Math.max(0, Number(input.defaultPrice) || 0),
+    currency: input.currency,
+    ...(tech ? { technicalOffer: tech } : {}),
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    if (input.id) {
+      await updateDoc(doc(db, path), payload);
+      await recordActivityLog(workspaceId, user, {
+        entityType: 'catalog',
+        entityId: id,
+        entityLabel: description,
+        action: 'تحديث بند بالكتالوج',
+        details: `تم تحديث البند (${input.itemCode || 'بدون كود'}) بسعر ${payload.defaultPrice} ${input.currency}`,
+      });
+    } else {
+      await setDoc(doc(db, path), {
+        ...payload,
+        createdBy: actor.uid,
+        createdByName: actor.name,
+        createdAt: serverTimestamp(),
+      });
+      await recordActivityLog(workspaceId, user, {
+        entityType: 'catalog',
+        entityId: id,
+        entityLabel: description,
+        action: 'حفظ بند في الكتالوج',
+        details: `حفظ ${description}${tech ? ' (شامل العرض الفني)' : ''} بسعر ${payload.defaultPrice} ${input.currency}`,
+      });
+    }
+    return id;
+  } catch (error) {
+    handleFirestoreError(error, input.id ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function deleteCatalogItem(
+  workspaceId: string,
+  user: User,
+  item: CatalogItem
+): Promise<void> {
+  const path = `workspaces/${workspaceId}/catalogItems/${item.id}`;
+  try {
+    await deleteDoc(doc(db, path));
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'catalog',
+      entityId: item.id,
+      entityLabel: item.description,
+      action: 'حذف بند من الكتالوج',
+      details: item.itemCode ? `كود الصنف: ${item.itemCode}` : '',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
 }
 
 function sanitizeTechnicalOffer(t?: TechnicalOffer): TechnicalOffer | undefined {
@@ -491,6 +658,13 @@ export async function createWorkflowStage(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'stage',
+      entityId: id,
+      entityLabel: clampStr(input.name, 80),
+      action: 'إضافة مرحلة عمل',
+      details: `ترتيب المرحلة: ${Number(input.order) || 10}`,
+    });
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -660,6 +834,14 @@ export async function createPreRegisteredUser(
       updatedAt: serverTimestamp(),
     });
 
+    await recordActivityLog(workspace.id, adminUser, {
+      entityType: 'user',
+      entityId: uid,
+      entityLabel: displayName,
+      action: 'إنشاء حساب مستخدم',
+      details: `اسم المستخدم: ${username} · الدور: ${ROLE_PRESETS[input.role]?.label || input.role}`,
+    });
+
     return { username, uid };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `workspaceAccess/${accessId}`);
@@ -700,6 +882,13 @@ export async function inviteWorkspaceMember(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    await recordActivityLog(workspace.id, user, {
+      entityType: 'user',
+      entityId: accessId,
+      entityLabel: clampStr(input.displayName || emailLower, 120),
+      action: 'دعوة مستخدم جديد',
+      details: `البريد: ${emailLower} · الدور: ${ROLE_PRESETS[input.role]?.label || input.role}`,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -714,7 +903,8 @@ export async function updateMemberAndAccessPermissions(
     role: UserRole;
     permissions: PermissionMatrix;
     active: boolean;
-  }
+  },
+  actorUser?: User
 ): Promise<void> {
   try {
     if (input.accessDoc) {
@@ -735,6 +925,13 @@ export async function updateMemberAndAccessPermissions(
         updatedAt: serverTimestamp(),
       });
     }
+    await recordActivityLog(workspaceId, actorUser, {
+      entityType: 'user',
+      entityId: input.memberDoc?.id || input.accessDoc?.id || 'member',
+      entityLabel: clampStr(input.displayName, 120) || 'عضو',
+      action: 'تحديث صلاحيات مستخدم',
+      details: `الدور: ${ROLE_PRESETS[input.role]?.label || input.role} · الحالة: ${input.active ? 'نشط' : 'موقوف'}`,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `workspaces/${workspaceId}/members`);
   }
@@ -743,7 +940,8 @@ export async function updateMemberAndAccessPermissions(
 export async function removeWorkspaceAccess(
   workspaceId: string,
   accessId?: string,
-  memberId?: string
+  memberId?: string,
+  actorUser?: User
 ): Promise<void> {
   try {
     if (accessId) {
@@ -752,6 +950,13 @@ export async function removeWorkspaceAccess(
     if (memberId) {
       await deleteDoc(doc(db, 'workspaces', workspaceId, 'members', memberId));
     }
+    await recordActivityLog(workspaceId, actorUser, {
+      entityType: 'user',
+      entityId: memberId || accessId || 'member',
+      entityLabel: memberId || accessId || 'حساب مستخدم',
+      action: 'إزالة وصول مستخدم',
+      details: 'تمت إزالة صلاحية الوصول من مساحة العمل',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `workspaces/${workspaceId}/members`);
   }
@@ -839,6 +1044,13 @@ export async function createCustomer(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'customer',
+      entityId: id,
+      entityLabel: clampStr(input.name, 160),
+      action: 'إضافة عميل جديد',
+      details: `كود: ${sanitizeCode(input.code, 'CUST')} · المبيعات: ${clampStr(input.salesRepName, 120)}`,
+    });
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -858,7 +1070,8 @@ export async function updateCustomer(
     address?: string;
     notes?: string;
     currency: CurrencyCode;
-  }
+  },
+  actorUser?: User
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/customers/${customerId}`;
   try {
@@ -874,15 +1087,29 @@ export async function updateCustomer(
       currency: input.currency,
       updatedAt: serverTimestamp(),
     });
+    await recordActivityLog(workspaceId, actorUser, {
+      entityType: 'customer',
+      entityId: customerId,
+      entityLabel: clampStr(input.name, 160),
+      action: 'تحديث بيانات عميل',
+      details: `كود: ${sanitizeCode(input.code, 'CUST')}`,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-export async function deleteCustomer(workspaceId: string, customerId: string): Promise<void> {
+export async function deleteCustomer(workspaceId: string, customerId: string, actorUser?: User): Promise<void> {
   const path = `workspaces/${workspaceId}/customers/${customerId}`;
   try {
     await deleteDoc(doc(db, path));
+    await recordActivityLog(workspaceId, actorUser, {
+      entityType: 'customer',
+      entityId: customerId,
+      entityLabel: customerId,
+      action: 'حذف عميل',
+      details: 'تم حذف ملف العميل من النظام',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -918,6 +1145,13 @@ export async function createProject(
       createdBy: user.uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
+    });
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'project',
+      entityId: id,
+      entityLabel: clampStr(input.name, 180),
+      action: 'إضافة مشروع',
+      details: `للعميل: ${input.customer.name}`,
     });
     return id;
   } catch (error) {
@@ -1008,6 +1242,15 @@ export async function recordCustomerPayment(
     }
 
     await syncCustomerBalance(workspaceId, input.customer.id);
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'payment',
+      entityId: id,
+      entityLabel: `${input.customer.name} (${amount} ${input.currency})`,
+      action: 'تسجيل دفعة مالية',
+      details: input.salesOrder
+        ? `مرتبطة بأمر البيع ${input.salesOrder.orderNumber}${input.reference ? ` · مرجع: ${input.reference}` : ''}`
+        : `دفعة حساب عام${input.reference ? ` · مرجع: ${input.reference}` : ''}`,
+    });
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1103,6 +1346,14 @@ export async function createQuotation(
       createdAt: serverTimestamp(),
     });
 
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'quotation',
+      entityId: id,
+      entityLabel: clampStr(input.quoteNumber, 40),
+      action: 'إنشاء عرض سعر',
+      details: `للعميل ${input.customer.name} · المشروع: ${clampStr(input.projectName, 120)} · الإجمالي ${totalAmount} ${input.currency}`,
+    });
+
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1187,6 +1438,14 @@ export async function createQuotationRevision(
         createdAt: serverTimestamp(),
       }
     );
+
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'quotation',
+      entityId: quotation.id,
+      entityLabel: `${quotation.quoteNumber} (V${nextVersion})`,
+      action: 'تعديل وإصدار نسخة عرض سعر',
+      details: `${clampStr(input.changeReason, 220)} · الإجمالي ${totalAmount} ${input.currency}`,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1195,7 +1454,9 @@ export async function createQuotationRevision(
 export async function updateQuotationStatus(
   workspaceId: string,
   quotationId: string,
-  status: QuotationStatus
+  status: QuotationStatus,
+  actorUser?: User,
+  quoteNumber?: string
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/quotations/${quotationId}`;
   try {
@@ -1203,15 +1464,34 @@ export async function updateQuotationStatus(
       status,
       updatedAt: serverTimestamp(),
     });
+    await recordActivityLog(workspaceId, actorUser, {
+      entityType: 'quotation',
+      entityId: quotationId,
+      entityLabel: quoteNumber || quotationId,
+      action: 'تحديث حالة عرض السعر',
+      details: `الحالة الجديدة: ${status}`,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-export async function deleteQuotation(workspaceId: string, quotationId: string): Promise<void> {
+export async function deleteQuotation(
+  workspaceId: string,
+  quotationId: string,
+  actorUser?: User,
+  quoteNumber?: string
+): Promise<void> {
   const path = `workspaces/${workspaceId}/quotations/${quotationId}`;
   try {
     await deleteDoc(doc(db, path));
+    await recordActivityLog(workspaceId, actorUser, {
+      entityType: 'quotation',
+      entityId: quotationId,
+      entityLabel: quoteNumber || quotationId,
+      action: 'حذف عرض سعر',
+      details: 'تم حذف عرض السعر من مساحة العمل',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1359,6 +1639,13 @@ export async function createSalesOrder(
     }
 
     await syncCustomerBalance(workspaceId, input.customer.id);
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'sales_order',
+      entityId: id,
+      entityLabel: clampStr(input.orderNumber, 40),
+      action: input.quotation ? 'تحويل عرض إلى أمر بيع' : 'إنشاء أمر بيع جديد',
+      details: `العميل: ${input.customer.name} · المرحلة: ${input.stage.name} · الإجمالي ${totalAmount} ${input.currency}`,
+    });
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1433,6 +1720,13 @@ export async function createOrderRevision(
     );
 
     await syncCustomerBalance(workspaceId, order.customerId);
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'sales_order',
+      entityId: order.id,
+      entityLabel: `${order.orderNumber} (V${nextVersion})`,
+      action: 'تعديل أمر بيع وإصدار نسخة',
+      details: `${clampStr(input.changeNote, 220)} · الإجمالي ${totalAmount} ${input.currency}`,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1441,7 +1735,9 @@ export async function createOrderRevision(
 export async function moveOrderStage(
   workspaceId: string,
   orderId: string,
-  stage: WorkflowStage
+  stage: WorkflowStage,
+  actorUser?: User,
+  orderNumber?: string
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/salesOrders/${orderId}`;
   try {
@@ -1450,6 +1746,13 @@ export async function moveOrderStage(
       stageName: clampStr(stage.name, 80),
       updatedAt: serverTimestamp(),
     });
+    await recordActivityLog(workspaceId, actorUser, {
+      entityType: 'sales_order',
+      entityId: orderId,
+      entityLabel: orderNumber || orderId,
+      action: 'نقل مرحلة أمر البيع',
+      details: `المرحلة الجديدة: ${stage.name}`,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1457,12 +1760,20 @@ export async function moveOrderStage(
 
 export async function deleteSalesOrder(
   workspaceId: string,
-  order: SalesOrder
+  order: SalesOrder,
+  actorUser?: User
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/salesOrders/${order.id}`;
   try {
     await deleteDoc(doc(db, path));
     await syncCustomerBalance(workspaceId, order.customerId);
+    await recordActivityLog(workspaceId, actorUser, {
+      entityType: 'sales_order',
+      entityId: order.id,
+      entityLabel: order.orderNumber,
+      action: 'حذف أمر بيع',
+      details: `العميل: ${order.customerName}`,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1566,6 +1877,14 @@ export async function createDrawing(
       createdAt: serverTimestamp(),
     });
 
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'drawing',
+      entityId: id,
+      entityLabel: `${clampStr(input.drawingCode, 60)} (${clampStr(input.revision || 'Rev A', 20)})`,
+      action: 'ربط رسم هندسي جديد',
+      details: `${clampStr(input.title, 140)} · البند: ${clampStr(input.lineItem.description, 100)}`,
+    });
+
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1626,15 +1945,35 @@ export async function createDrawingRevision(
         createdAt: serverTimestamp(),
       }
     );
+
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'drawing',
+      entityId: drawing.id,
+      entityLabel: `${clampStr(input.drawingCode, 60)} (${clampStr(input.revision, 20)})`,
+      action: 'تحديث / إصدار مراجعة رسم هندسي',
+      details: `${clampStr(input.changeNote, 240)} · الحالة: ${input.status}`,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 
-export async function deleteDrawing(workspaceId: string, drawingId: string): Promise<void> {
+export async function deleteDrawing(
+  workspaceId: string,
+  drawingId: string,
+  actorUser?: User,
+  drawingCode?: string
+): Promise<void> {
   const path = `workspaces/${workspaceId}/drawings/${drawingId}`;
   try {
     await deleteDoc(doc(db, path));
+    await recordActivityLog(workspaceId, actorUser, {
+      entityType: 'drawing',
+      entityId: drawingId,
+      entityLabel: drawingCode || drawingId,
+      action: 'حذف سجل رسم هندسي',
+      details: 'تم حذف الرسم الهندسي من السجل',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -1722,6 +2061,14 @@ export async function createInspectionReport(
       }
     );
 
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'inspection',
+      entityId: id,
+      entityLabel: clampStr(input.reportNumber, 40),
+      action: 'إنشاء محضر فحص',
+      details: `أمر البيع ${input.order.orderNumber} · النتيجة: ${input.result}`,
+    });
+
     return id;
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -1783,6 +2130,14 @@ export async function createInspectionRevision(
         createdAt: serverTimestamp(),
       }
     );
+
+    await recordActivityLog(workspaceId, user, {
+      entityType: 'inspection',
+      entityId: report.id,
+      entityLabel: `${report.reportNumber} (V${nextVersion})`,
+      action: 'تعديل وإصدار نسخة محضر فحص',
+      details: `${clampStr(input.changeNote, 220)} · النتيجة: ${input.result}`,
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1790,11 +2145,20 @@ export async function createInspectionRevision(
 
 export async function deleteInspectionReport(
   workspaceId: string,
-  reportId: string
+  reportId: string,
+  actorUser?: User,
+  reportNumber?: string
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/inspectionReports/${reportId}`;
   try {
     await deleteDoc(doc(db, path));
+    await recordActivityLog(workspaceId, actorUser, {
+      entityType: 'inspection',
+      entityId: reportId,
+      entityLabel: reportNumber || reportId,
+      action: 'حذف محضر فحص',
+      details: 'تم حذف محضر الفحص من السجل',
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }

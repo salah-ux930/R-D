@@ -20,6 +20,7 @@ const SECTION_TITLES: Record<NavSection, string> = {
   orders: 'إدارة أوامر البيع والمراحل',
   drawings: 'الرسومات الهندسية المرسلة والمعتمدة',
   inspections: 'محاضر الفحص والجودة',
+  activity: 'سجل النشاط والتدقيق ومتابعة العمليات',
   users: 'إدارة المستخدمين والصلاحيات',
 };
 

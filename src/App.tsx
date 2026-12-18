@@ -11,12 +11,19 @@ import {
 } from './lib/firebase';
 import {
   bootstrapWorkspaceForUser,
+  deleteCatalogItem,
+  fetchActivityLogs,
+  fetchCatalogItems,
   listWorkspaceAccessInvites,
+  saveCatalogItem,
   seedSampleOperationalData,
 } from './lib/erpService';
 import {
   formatLoginHandle,
   hasPerm,
+  type ActivityLog,
+  type CatalogItem,
+  type CurrencyCode,
   type Customer,
   type CustomerPayment,
   type EngineeringDrawing,
@@ -24,6 +31,7 @@ import {
   type Project,
   type Quotation,
   type SalesOrder,
+  type TechnicalOffer,
   type WorkflowStage,
   type Workspace,
   type WorkspaceAccess,
@@ -39,6 +47,7 @@ import { QuotationsView } from './components/QuotationsView';
 import { SalesOrdersView } from './components/SalesOrdersView';
 import { DrawingsView } from './components/DrawingsView';
 import { InspectionsView } from './components/InspectionsView';
+import { ActivityLogView } from './components/ActivityLogView';
 import { UsersPermissionsView } from './components/UsersPermissionsView';
 import { StagesManagerModal } from './components/StagesManagerModal';
 
@@ -73,6 +82,10 @@ function AppShell() {
   const [payments, setPayments] = useState<CustomerPayment[]>([]);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
   const [invites, setInvites] = useState<WorkspaceAccess[]>([]);
+  const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [activityLogs, setActivityLogs] = useState<ActivityLog[]>([]);
+  const [loadingActivity, setLoadingActivity] = useState(false);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -233,6 +246,45 @@ function AppShell() {
       cancelled = true;
     };
   }, [authReady, uid, wsId, wsOwnerId, isMemberActive, canManageUsers, userEmail]);
+
+  const refreshCatalog = useCallback(async () => {
+    if (!authReady || !uid || !wsId || !isMemberActive) return;
+    setLoadingCatalog(true);
+    try {
+      const items = await fetchCatalogItems(wsId);
+      setCatalogItems(items);
+    } catch {
+      // ignore initial catalog load errors gracefully
+    } finally {
+      setLoadingCatalog(false);
+    }
+  }, [authReady, uid, wsId, isMemberActive]);
+
+  const refreshActivityLogs = useCallback(async () => {
+    if (!authReady || !uid || !wsId || !isMemberActive) return;
+    setLoadingActivity(true);
+    try {
+      const logs = await fetchActivityLogs(wsId, 250);
+      setActivityLogs(logs);
+    } finally {
+      setLoadingActivity(false);
+    }
+  }, [authReady, uid, wsId, isMemberActive]);
+
+  useEffect(() => {
+    if (!authReady || !uid || !wsId || !isMemberActive) {
+      setCatalogItems([]);
+      setActivityLogs([]);
+      return;
+    }
+    void refreshCatalog();
+  }, [authReady, uid, wsId, isMemberActive, refreshCatalog]);
+
+  useEffect(() => {
+    if (activeSection === 'activity') {
+      void refreshActivityLogs();
+    }
+  }, [activeSection, refreshActivityLogs]);
 
   if (!authReady || bootLoading) {
     return (
@@ -453,6 +505,8 @@ function AppShell() {
               projects={projects}
               stages={stages}
               drawings={drawings}
+              catalogItems={catalogItems}
+              loadingCatalog={loadingCatalog}
               searchQuery={searchQuery}
               canCreateEditQuotes={canCreateEditQuotes}
               canApproveQuotes={canApproveQuotes}
@@ -460,6 +514,23 @@ function AppShell() {
               canManageDrawings={canManageDrawings}
               canManagePrintSettings={canManageUsers}
               canDelete={canDelete}
+              onSaveCatalogItem={async (input: {
+                itemCode?: string;
+                description: string;
+                unit: string;
+                defaultPrice: number;
+                currency: CurrencyCode;
+                technicalOffer?: TechnicalOffer;
+              }) => {
+                await saveCatalogItem(workspace.id, user, input);
+                await refreshCatalog();
+                notify('تم حفظ البند وعرضه الفني في الكتالوج المشترك');
+              }}
+              onDeleteCatalogItem={async (item) => {
+                await deleteCatalogItem(workspace.id, user, item);
+                await refreshCatalog();
+                notify('تم حذف البند من الكتالوج');
+              }}
               onOpenCustomer={openCustomer}
               onOpenOrder={openOrder}
               onNotify={notify}
@@ -477,6 +548,8 @@ function AppShell() {
               projects={projects}
               drawings={drawings}
               inspections={inspections}
+              catalogItems={catalogItems}
+              loadingCatalog={loadingCatalog}
               selectedOrderId={selectedOrderId}
               onSelectOrder={setSelectedOrderId}
               searchQuery={searchQuery}
@@ -486,6 +559,23 @@ function AppShell() {
               canManageDrawings={canManageDrawings}
               canManagePrintSettings={canManageUsers}
               canDelete={canDelete}
+              onSaveCatalogItem={async (input: {
+                itemCode?: string;
+                description: string;
+                unit: string;
+                defaultPrice: number;
+                currency: CurrencyCode;
+                technicalOffer?: TechnicalOffer;
+              }) => {
+                await saveCatalogItem(workspace.id, user, input);
+                await refreshCatalog();
+                notify('تم حفظ البند وعرضه الفني في الكتالوج المشترك');
+              }}
+              onDeleteCatalogItem={async (item) => {
+                await deleteCatalogItem(workspace.id, user, item);
+                await refreshCatalog();
+                notify('تم حذف البند من الكتالوج');
+              }}
               onOpenStagesManager={() => setShowStagesModal(true)}
               onOpenCustomer={openCustomer}
               onNavigateSection={setActiveSection}
@@ -512,13 +602,25 @@ function AppShell() {
           {activeSection === 'inspections' && (
             <InspectionsView
               workspaceId={workspace.id}
+              workspace={workspace}
               user={user}
               inspections={inspections}
               orders={orders}
               searchQuery={searchQuery}
               canManageInspections={canManageInspections}
+              canManagePrintSettings={canManageUsers}
               canDelete={canDelete}
               onOpenOrder={openOrder}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSection === 'activity' && (
+            <ActivityLogView
+              logs={activityLogs}
+              loading={loadingActivity}
+              searchQuery={searchQuery}
+              onRefresh={() => void refreshActivityLogs()}
               onNotify={notify}
             />
           )}

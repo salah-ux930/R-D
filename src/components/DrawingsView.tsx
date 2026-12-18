@@ -1,6 +1,19 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { ExternalLink, History, Link2, Pencil, PenTool, Plus, Trash2, X } from 'lucide-react';
+import {
+  Copy,
+  Eye,
+  FolderOpen,
+  History,
+  Link2,
+  Pencil,
+  PenTool,
+  Plus,
+  Trash2,
+  Unlink,
+  Upload,
+  X,
+} from 'lucide-react';
 import {
   DRAWING_STATUS_LABELS,
   todayISO,
@@ -16,6 +29,18 @@ import {
   deleteDrawing,
   fetchDrawingRevisions,
 } from '../lib/erpService';
+import {
+  copyTextToClipboard,
+  getLinkedFolderStatus,
+  linkDirectoryViaPicker,
+  reauthorizeStoredFolder,
+  registerSessionFiles,
+  subscribeLocalFolderChange,
+  unlinkLocalFolder,
+  type FolderFileEntry,
+  type LinkedFolderState,
+} from '../lib/localDrawingsFolder';
+import { DrawingFilePreviewModal } from './DrawingFilePreviewModal';
 
 interface DrawingsViewProps {
   workspaceId: string;
@@ -67,6 +92,53 @@ export function DrawingsView({
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [folderState, setFolderState] = useState<LinkedFolderState | null>(null);
+  const [folderFiles, setFolderFiles] = useState<FolderFileEntry[]>([]);
+  const [previewDrawing, setPreviewDrawing] = useState<EngineeringDrawing | null>(null);
+  const dirFallbackInputRef = useRef<HTMLInputElement>(null);
+  const singleFileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (dirFallbackInputRef.current) {
+      dirFallbackInputRef.current.setAttribute('webkitdirectory', '');
+      dirFallbackInputRef.current.setAttribute('directory', '');
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const syncFolder = () => {
+      getLinkedFolderStatus(workspaceId).then(({ state, files }) => {
+        if (!active) return;
+        setFolderState(state);
+        setFolderFiles(files);
+      });
+    };
+    syncFolder();
+    const unsub = subscribeLocalFolderChange(syncFolder);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [workspaceId]);
+
+  const handleLinkFolder = async () => {
+    const res = await linkDirectoryViaPicker(workspaceId);
+    if (res.status === 'linked') {
+      onNotify(`تم ربط مجلد الرسومات (${res.state.folderName}) بنجاح`);
+    } else if (res.status === 'fallback_required') {
+      dirFallbackInputRef.current?.click();
+    }
+  };
+
+  const handleFallbackDirectoryChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const state = registerSessionFiles(workspaceId, files);
+    onNotify(`تم ربط ${state.fileCount} ملف رسم من المجلد (${state.folderName})`);
+    e.target.value = '';
+  };
 
   const activeQuotations = quotations.filter((q) => q.status !== 'rejected');
 
@@ -291,13 +363,91 @@ export function DrawingsView({
     }
   };
 
-  const handleDelete = async (id: string) => {
-    await deleteDrawing(workspaceId, id);
+  const handleDelete = async (d: EngineeringDrawing) => {
+    await deleteDrawing(workspaceId, d.id, user, d.drawingCode);
     onNotify('تم حذف سجل الرسم الهندسي');
   };
 
   return (
     <div className="space-y-4">
+      <input
+        ref={dirFallbackInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={handleFallbackDirectoryChange}
+      />
+
+      {/* Local / Network Folder Link Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0">
+            <FolderOpen className="w-4 h-4 text-blue-700" />
+          </div>
+          <div className="min-w-0 text-xs">
+            {folderState ? (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold text-slate-900">مجلد الرسومات المرتبط: {folderState.folderName}</span>
+                  <span className="text-slate-400">·</span>
+                  <span className="font-mono text-emerald-700 font-semibold tabular-nums">
+                    {folderState.needsPermission
+                      ? 'بانتظار تأكيد صلاحية القراءة'
+                      : `${folderState.fileCount} ملف جاهز للمعاينة`}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  اضغط «فتح / معاينة» على أي رسم لفتح ملف PDF أو الصورة أو تحميل ملفات CAD مباشرة.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-bold text-slate-900">ربط مجلد الرسومات المحلي أو الشبكة المشتركة</p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  اربط مجلد الرسومات الهندسية على جهازك أو الشبكة الداخلية لفتح ومعاينة الملفات بنقرة واحدة.
+                </p>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {folderState?.needsPermission && (
+            <button
+              type="button"
+              onClick={async () => {
+                const ok = await reauthorizeStoredFolder(workspaceId);
+                if (ok) onNotify('تم تأكيد صلاحية الوصول لمجلد الرسومات');
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-600 rounded-lg hover:bg-amber-700 cursor-pointer whitespace-nowrap"
+            >
+              <span>تأكيد الوصول للمجلد</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleLinkFolder}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+          >
+            <FolderOpen className="w-3.5 h-3.5 text-blue-700" />
+            <span>{folderState ? 'تغيير المجلد' : 'ربط مجلد الرسومات'}</span>
+          </button>
+          {folderState && (
+            <button
+              type="button"
+              onClick={async () => {
+                await unlinkLocalFolder(workspaceId);
+                onNotify('تم فصل مجلد الرسومات المحلي');
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-rose-700 border border-slate-200 rounded-lg hover:bg-rose-50 cursor-pointer whitespace-nowrap"
+            >
+              <Unlink className="w-3.5 h-3.5" />
+              <span>فصل</span>
+            </button>
+          )}
+        </div>
+      </div>
+
       <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
           {[
@@ -380,15 +530,28 @@ export function DrawingsView({
                         <span className="truncate max-w-xs">{d.lineItemDescription}</span>
                       </p>
                       {d.fileUrl && (
-                        <a
-                          href={d.fileUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-blue-700 hover:underline mt-0.5"
-                        >
-                          <span>فتح رابط الملف</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </a>
+                        <div className="flex flex-wrap items-center gap-2 mt-1">
+                          <button
+                            type="button"
+                            onClick={() => setPreviewDrawing(d)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                          >
+                            <Eye className="w-3 h-3" />
+                            <span>فتح / معاينة</span>
+                          </button>
+                          <span className="text-slate-300">·</span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await copyTextToClipboard(d.fileUrl || '');
+                              if (ok) onNotify('تم نسخ مسار ملف الرسم');
+                            }}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900 cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3" />
+                            <span>نسخ المسار</span>
+                          </button>
+                        </div>
                       )}
                     </td>
                     <td className="py-3 px-4">
@@ -455,7 +618,7 @@ export function DrawingsView({
                         {canDelete && (
                           <button
                             type="button"
-                            onClick={() => handleDelete(d.id)}
+                            onClick={() => handleDelete(d)}
                             className="p-1.5 text-slate-400 hover:text-rose-600 rounded cursor-pointer"
                             title="حذف الرسم"
                           >
@@ -718,15 +881,56 @@ export function DrawingsView({
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">رابط ملف الرسم (PDF / CAD / Drive)</label>
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-slate-700">
+                    مسار أو رابط ملف الرسم (محلي / شبكة داخلية / Drive)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => singleFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>اختيار ملف من الجهاز</span>
+                  </button>
+                  <input
+                    ref={singleFileInputRef}
+                    type="file"
+                    className="hidden"
+                    onChange={(e) => {
+                      const picked = e.target.files?.[0];
+                      if (!picked) return;
+                      registerSessionFiles(workspaceId, [picked]);
+                      setFileUrl(picked.name);
+                      e.target.value = '';
+                    }}
+                  />
+                </div>
                 <input
-                  type="url"
+                  type="text"
+                  dir="ltr"
                   value={fileUrl}
                   onChange={(e) => setFileUrl(e.target.value)}
-                  placeholder="https://..."
+                  placeholder="DWG-101.pdf  أو  \\Server\Drawings\...  أو  https://..."
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-blue-600"
                 />
+                {folderFiles.length > 0 && (
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value) setFileUrl(e.target.value);
+                    }}
+                    className="w-full px-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg font-mono"
+                  >
+                    <option value="">أو اختر من المجلد المرتبط ({folderFiles.length} ملف)...</option>
+                    {folderFiles.map((f) => (
+                      <option key={f.relativePath} value={f.relativePath}>
+                        {f.relativePath}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               {revisingDrawing && (
@@ -825,6 +1029,17 @@ export function DrawingsView({
             </div>
           </div>
         </div>
+      )}
+      {previewDrawing && (
+        <DrawingFilePreviewModal
+          isOpen={true}
+          onClose={() => setPreviewDrawing(null)}
+          workspaceId={workspaceId}
+          title={previewDrawing.title}
+          code={previewDrawing.drawingCode}
+          fileUrl={previewDrawing.fileUrl || ''}
+          onRequestLinkFolder={handleLinkFolder}
+        />
       )}
     </div>
   );

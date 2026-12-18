@@ -130,14 +130,18 @@ export function UsersPermissionsView({
     setError(null);
     try {
       if (editingAccess || editingMember) {
-        await updateMemberAndAccessPermissions(workspace.id, {
-          accessDoc: editingAccess || undefined,
-          memberDoc: editingMember || undefined,
-          displayName,
-          role,
-          permissions,
-          active,
-        });
+        await updateMemberAndAccessPermissions(
+          workspace.id,
+          {
+            accessDoc: editingAccess || undefined,
+            memberDoc: editingMember || undefined,
+            displayName,
+            role,
+            permissions,
+            active,
+          },
+          user
+        );
         await onRefreshInvites?.();
         onNotify('تم تحديث صلاحيات المستخدم بنجاح');
         setShowModal(false);
@@ -182,7 +186,7 @@ export function UsersPermissionsView({
     if (memberId === workspace.ownerId) return;
     setSaving(true);
     try {
-      await removeWorkspaceAccess(workspace.id, accessId, memberId);
+      await removeWorkspaceAccess(workspace.id, accessId, memberId, user);
       await onRefreshInvites?.();
       onNotify('تمت إزالة صلاحية وصول المستخدم من مساحة العمل');
     } finally {
