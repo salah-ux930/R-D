@@ -404,6 +404,7 @@ function AppShell() {
         <main className="flex-1 p-5 lg:p-6 max-w-7xl w-full mx-auto">
           {activeSection === 'dashboard' && (
             <DashboardView
+              userId={user.uid}
               defaultCurrency={workspace.defaultCurrency}
               customers={customers}
               quotations={quotations}

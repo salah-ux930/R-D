@@ -1,5 +1,21 @@
-import { useState } from 'react';
-import { ArrowLeft, Database, FileSpreadsheet, PenTool, ShoppingBag, Users } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  ClipboardCheck,
+  Database,
+  Eye,
+  EyeOff,
+  FileSpreadsheet,
+  GripVertical,
+  PenTool,
+  RotateCcw,
+  ShoppingBag,
+  SlidersHorizontal,
+  Users,
+  Wallet,
+} from 'lucide-react';
 import type {
   CurrencyCode,
   Customer,
@@ -13,6 +29,7 @@ import { formatMoney, getValidityInfo } from '../types/erp';
 import type { NavSection } from './Sidebar';
 
 interface DashboardViewProps {
+  userId: string;
   defaultCurrency: CurrencyCode;
   customers: Customer[];
   quotations: Quotation[];
@@ -27,7 +44,95 @@ interface DashboardViewProps {
   onOpenOrder: (orderId: string) => void;
 }
 
+type KpiCardId =
+  | 'orders_total'
+  | 'customers_balance'
+  | 'active_quotes'
+  | 'pending_drawings'
+  | 'collected_total'
+  | 'inspections_summary';
+
+interface KpiCardDefinition {
+  id: KpiCardId;
+  title: string;
+  value: string;
+  subtitle: string;
+  icon: ReactNode;
+}
+
+interface DashboardKpiPrefs {
+  order: KpiCardId[];
+  hiddenIds: KpiCardId[];
+}
+
+const ALL_CARD_IDS: KpiCardId[] = [
+  'orders_total',
+  'customers_balance',
+  'active_quotes',
+  'pending_drawings',
+  'collected_total',
+  'inspections_summary',
+];
+
+const DEFAULT_PREFS: DashboardKpiPrefs = {
+  order: [...ALL_CARD_IDS],
+  hiddenIds: ['collected_total', 'inspections_summary'],
+};
+
+function getPrefsStorageKey(userId: string): string {
+  return `erp_dashboard_kpi_prefs_${userId || 'default'}`;
+}
+
+function sanitizePrefs(raw: unknown): DashboardKpiPrefs {
+  if (!raw || typeof raw !== 'object') {
+    return { order: [...DEFAULT_PREFS.order], hiddenIds: [...DEFAULT_PREFS.hiddenIds] };
+  }
+  const obj = raw as { order?: unknown; hiddenIds?: unknown };
+  const validSet = new Set<KpiCardId>(ALL_CARD_IDS);
+
+  const seenOrder: KpiCardId[] = [];
+  if (Array.isArray(obj.order)) {
+    for (const id of obj.order) {
+      if (typeof id === 'string' && validSet.has(id as KpiCardId) && !seenOrder.includes(id as KpiCardId)) {
+        seenOrder.push(id as KpiCardId);
+      }
+    }
+  }
+  for (const fallbackId of ALL_CARD_IDS) {
+    if (!seenOrder.includes(fallbackId)) {
+      seenOrder.push(fallbackId);
+    }
+  }
+
+  const hiddenSet = new Set<KpiCardId>();
+  if (Array.isArray(obj.hiddenIds)) {
+    for (const id of obj.hiddenIds) {
+      if (typeof id === 'string' && validSet.has(id as KpiCardId)) {
+        hiddenSet.add(id as KpiCardId);
+      }
+    }
+  }
+
+  return {
+    order: seenOrder,
+    hiddenIds: Array.from(hiddenSet),
+  };
+}
+
+function loadPrefs(userId: string): DashboardKpiPrefs {
+  try {
+    const raw = localStorage.getItem(getPrefsStorageKey(userId));
+    if (!raw) {
+      return { order: [...DEFAULT_PREFS.order], hiddenIds: [...DEFAULT_PREFS.hiddenIds] };
+    }
+    return sanitizePrefs(JSON.parse(raw));
+  } catch {
+    return { order: [...DEFAULT_PREFS.order], hiddenIds: [...DEFAULT_PREFS.hiddenIds] };
+  }
+}
+
 export function DashboardView({
+  userId,
   defaultCurrency,
   customers,
   quotations,
@@ -42,9 +147,30 @@ export function DashboardView({
   onOpenOrder,
 }: DashboardViewProps) {
   const [seeding, setSeeding] = useState(false);
+  const [prefs, setPrefs] = useState<DashboardKpiPrefs>(() => loadPrefs(userId));
+  const [isCustomizing, setIsCustomizing] = useState(false);
+  const [draggedId, setDraggedId] = useState<KpiCardId | null>(null);
+  const [dragOverId, setDragOverId] = useState<KpiCardId | null>(null);
+
+  useEffect(() => {
+    setPrefs(loadPrefs(userId));
+  }, [userId]);
+
+  const updatePrefs = (updater: (prev: DashboardKpiPrefs) => DashboardKpiPrefs) => {
+    setPrefs((prev) => {
+      const next = sanitizePrefs(updater(prev));
+      try {
+        localStorage.setItem(getPrefsStorageKey(userId), JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
 
   const totalOrdersValue = orders.reduce((s, o) => s + o.totalAmount, 0);
   const totalRemainingBalance = customers.reduce((s, c) => s + c.remainingBalance, 0);
+  const totalCollected = customers.reduce((s, c) => s + (c.totalPaid || 0), 0);
   const activeQuotes = quotations.filter((q) => {
     const v = getValidityInfo(q.expiryDate, q.status);
     return q.status !== 'converted' && q.status !== 'rejected' && v.daysLeft >= 0;
@@ -54,7 +180,141 @@ export function DashboardView({
     return q.status !== 'converted' && q.status !== 'rejected' && v.daysLeft <= 5;
   });
   const pendingDrawings = drawings.filter((d) => d.status !== 'approved');
+  const passedInspections = inspections.filter((r) => r.result === 'passed').length;
   const sortedStages = [...stages].sort((a, b) => a.order - b.order);
+
+  const cardMap = useMemo<Record<KpiCardId, KpiCardDefinition>>(
+    () => ({
+      orders_total: {
+        id: 'orders_total',
+        title: 'إجمالي أوامر البيع',
+        value: formatMoney(totalOrdersValue, defaultCurrency),
+        subtitle: `${orders.length} أمر بيع مسجل`,
+        icon: <ShoppingBag className="w-4 h-4 text-blue-700" />,
+      },
+      customers_balance: {
+        id: 'customers_balance',
+        title: 'إجمالي المتبقي لدى العملاء',
+        value: formatMoney(totalRemainingBalance, defaultCurrency),
+        subtitle: `عبر ${customers.length} عميل نشط`,
+        icon: <Users className="w-4 h-4 text-amber-600" />,
+      },
+      active_quotes: {
+        id: 'active_quotes',
+        title: 'عروض أسعار سارية',
+        value: String(activeQuotes.length),
+        subtitle: `${expiringQuotes.length} عرض قريب الانتهاء أو منتهي`,
+        icon: <FileSpreadsheet className="w-4 h-4 text-emerald-600" />,
+      },
+      pending_drawings: {
+        id: 'pending_drawings',
+        title: 'رسومات بانتظار الاعتماد',
+        value: String(pendingDrawings.length),
+        subtitle: `${inspections.length} محضر فحص مسجل`,
+        icon: <PenTool className="w-4 h-4 text-indigo-600" />,
+      },
+      collected_total: {
+        id: 'collected_total',
+        title: 'إجمالي التحصيلات من العملاء',
+        value: formatMoney(totalCollected, defaultCurrency),
+        subtitle: `من أصل ${formatMoney(totalOrdersValue, defaultCurrency)}`,
+        icon: <Wallet className="w-4 h-4 text-teal-600" />,
+      },
+      inspections_summary: {
+        id: 'inspections_summary',
+        title: 'محاضر الفحص المعتمدة',
+        value: String(passedInspections),
+        subtitle: `من إجمالي ${inspections.length} محضر فحص`,
+        icon: <ClipboardCheck className="w-4 h-4 text-emerald-700" />,
+      },
+    }),
+    [
+      totalOrdersValue,
+      defaultCurrency,
+      orders.length,
+      totalRemainingBalance,
+      customers.length,
+      activeQuotes.length,
+      expiringQuotes.length,
+      pendingDrawings.length,
+      inspections.length,
+      totalCollected,
+      passedInspections,
+    ]
+  );
+
+  const orderedCards = prefs.order.map((id) => cardMap[id]);
+  const visibleCards = orderedCards.filter((c) => !prefs.hiddenIds.includes(c.id));
+
+  const reorderCards = (sourceId: KpiCardId, targetId: KpiCardId) => {
+    if (sourceId === targetId) return;
+    updatePrefs((prev) => {
+      const nextOrder = [...prev.order];
+      const fromIdx = nextOrder.indexOf(sourceId);
+      const toIdx = nextOrder.indexOf(targetId);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      nextOrder.splice(fromIdx, 1);
+      nextOrder.splice(toIdx, 0, sourceId);
+      return { ...prev, order: nextOrder };
+    });
+  };
+
+  const moveCardStep = (id: KpiCardId, direction: 'prev' | 'next', onlyAmongVisible = false) => {
+    updatePrefs((prev) => {
+      const nextOrder = [...prev.order];
+      if (!onlyAmongVisible) {
+        const idx = nextOrder.indexOf(id);
+        const swapIdx = direction === 'prev' ? idx - 1 : idx + 1;
+        if (idx === -1 || swapIdx < 0 || swapIdx >= nextOrder.length) return prev;
+        [nextOrder[idx], nextOrder[swapIdx]] = [nextOrder[swapIdx], nextOrder[idx]];
+        return { ...prev, order: nextOrder };
+      }
+
+      const visibleOrder = nextOrder.filter((cid) => !prev.hiddenIds.includes(cid));
+      const vIdx = visibleOrder.indexOf(id);
+      const targetVisibleIdx = direction === 'prev' ? vIdx - 1 : vIdx + 1;
+      if (vIdx === -1 || targetVisibleIdx < 0 || targetVisibleIdx >= visibleOrder.length) {
+        return prev;
+      }
+      const partnerId = visibleOrder[targetVisibleIdx];
+      const fullIdx = nextOrder.indexOf(id);
+      const partnerFullIdx = nextOrder.indexOf(partnerId);
+      nextOrder.splice(fullIdx, 1);
+      nextOrder.splice(partnerFullIdx, 0, id);
+      return { ...prev, order: nextOrder };
+    });
+  };
+
+  const toggleCardVisibility = (id: KpiCardId) => {
+    updatePrefs((prev) => {
+      const isHidden = prev.hiddenIds.includes(id);
+      return {
+        ...prev,
+        hiddenIds: isHidden
+          ? prev.hiddenIds.filter((h) => h !== id)
+          : [...prev.hiddenIds, id],
+      };
+    });
+  };
+
+  const resetPrefs = () => {
+    updatePrefs(() => ({
+      order: [...DEFAULT_PREFS.order],
+      hiddenIds: [...DEFAULT_PREFS.hiddenIds],
+    }));
+  };
+
+  const isDefaultPrefs =
+    prefs.order.every((id, i) => id === DEFAULT_PREFS.order[i]) &&
+    prefs.hiddenIds.length === DEFAULT_PREFS.hiddenIds.length &&
+    DEFAULT_PREFS.hiddenIds.every((id) => prefs.hiddenIds.includes(id));
+
+  const kpiGridCols =
+    visibleCards.length <= 2
+      ? 'grid-cols-1 sm:grid-cols-2'
+      : visibleCards.length === 3
+      ? 'grid-cols-1 sm:grid-cols-3'
+      : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-4';
 
   const handleSeed = async () => {
     setSeeding(true);
@@ -87,59 +347,288 @@ export function DashboardView({
         </div>
       )}
 
-      {/* KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-slate-500 text-xs mb-2">
-            <span>إجمالي أوامر البيع</span>
-            <ShoppingBag className="w-4 h-4 text-blue-700" />
+      {/* KPI Section Header & Customization Panel */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-slate-500">
+            <h2 className="text-sm font-bold text-slate-900">المؤشرات الإحصائية</h2>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums">
+              {visibleCards.length} / {orderedCards.length} ظاهرة
+            </span>
+            <span className="hidden sm:inline" aria-hidden="true">
+              ·
+            </span>
+            <span className="hidden sm:inline">اسحب أي بطاقة لتغيير ترتيبها</span>
           </div>
-          <p className="text-xl font-bold text-slate-900 font-mono tabular-nums">
-            {formatMoney(totalOrdersValue, defaultCurrency)}
-          </p>
-          <p className="text-xs text-slate-500 mt-1.5">
-            {orders.length} أمر بيع مسجل
-          </p>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {!isDefaultPrefs && (
+              <button
+                type="button"
+                onClick={resetPrefs}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>استعادة الافتراضي</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setIsCustomizing((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isCustomizing
+                  ? 'bg-slate-900 text-white border-slate-900 hover:bg-slate-800'
+                  : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              {isCustomizing ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>حفظ التخصيص</span>
+                </>
+              ) : (
+                <>
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>تخصيص البطاقات</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-slate-500 text-xs mb-2">
-            <span>إجمالي المتبقي لدى العملاء</span>
-            <Users className="w-4 h-4 text-amber-600" />
-          </div>
-          <p className="text-xl font-bold text-slate-900 font-mono tabular-nums">
-            {formatMoney(totalRemainingBalance, defaultCurrency)}
-          </p>
-          <p className="text-xs text-slate-500 mt-1.5">
-            عبر {customers.length} عميل نشط
-          </p>
-        </div>
+        {isCustomizing && (
+          <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-200">
+              <p className="text-xs text-slate-600">
+                اسحب العناصر أو استخدم الأسهم لإعادة الترتيب، واضغط على أيقونة العين لإظهار أو إخفاء البطاقة (يُحفظ تلقائياً لحسابك).
+              </p>
+              <div className="flex items-center gap-2 shrink-0 text-xs">
+                <button
+                  type="button"
+                  onClick={() => updatePrefs((prev) => ({ ...prev, hiddenIds: [] }))}
+                  className="text-blue-700 hover:underline font-medium cursor-pointer whitespace-nowrap"
+                >
+                  إظهار الكل
+                </button>
+                <span className="text-slate-300">|</span>
+                <button
+                  type="button"
+                  onClick={resetPrefs}
+                  className="text-slate-600 hover:text-slate-900 hover:underline font-medium cursor-pointer whitespace-nowrap"
+                >
+                  الوضع الافتراضي
+                </button>
+              </div>
+            </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-slate-500 text-xs mb-2">
-            <span>عروض أسعار سارية</span>
-            <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-          </div>
-          <p className="text-xl font-bold text-slate-900 font-mono tabular-nums">
-            {activeQuotes.length}
-          </p>
-          <p className="text-xs text-slate-500 mt-1.5">
-            {expiringQuotes.length} عرض قريب الانتهاء أو منتهي
-          </p>
-        </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {orderedCards.map((card, idx) => {
+                const isVisible = !prefs.hiddenIds.includes(card.id);
+                const isDragTarget = dragOverId === card.id && draggedId !== card.id;
+                return (
+                  <div
+                    key={card.id}
+                    draggable
+                    onDragStart={(e) => {
+                      setDraggedId(card.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', card.id);
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverId !== card.id) setDragOverId(card.id);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const src = (draggedId || e.dataTransfer.getData('text/plain')) as KpiCardId;
+                      if (src) reorderCards(src, card.id);
+                      setDraggedId(null);
+                      setDragOverId(null);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedId(null);
+                      setDragOverId(null);
+                    }}
+                    className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border transition-colors cursor-grab active:cursor-grabbing ${
+                      draggedId === card.id
+                        ? 'opacity-50 border-blue-400 bg-blue-50/40'
+                        : isDragTarget
+                        ? 'border-blue-600 bg-blue-50/60'
+                        : isVisible
+                        ? 'border-slate-200 bg-slate-50/60'
+                        : 'border-slate-200 bg-white opacity-65'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <GripVertical className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      <span className="shrink-0">{card.icon}</span>
+                      <span className="text-xs font-semibold text-slate-800 truncate">
+                        {card.title}
+                      </span>
+                    </div>
 
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="flex items-center justify-between text-slate-500 text-xs mb-2">
-            <span>رسومات بانتظار الاعتماد</span>
-            <PenTool className="w-4 h-4 text-indigo-600" />
+                    <div
+                      className="flex items-center gap-1 shrink-0"
+                      onMouseDown={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => moveCardStep(card.id, 'prev', false)}
+                        title="تقديم"
+                        aria-label={`تقديم ${card.title}`}
+                        className="p-1 text-slate-500 hover:text-slate-900 hover:bg-white rounded disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === orderedCards.length - 1}
+                        onClick={() => moveCardStep(card.id, 'next', false)}
+                        title="تأخير"
+                        aria-label={`تأخير ${card.title}`}
+                        className="p-1 text-slate-500 hover:text-slate-900 hover:bg-white rounded disabled:opacity-30 cursor-pointer"
+                      >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleCardVisibility(card.id)}
+                        title={isVisible ? 'إخفاء البطاقة' : 'إظهار البطاقة'}
+                        aria-label={isVisible ? `إخفاء ${card.title}` : `إظهار ${card.title}`}
+                        className={`p-1 rounded cursor-pointer ${
+                          isVisible
+                            ? 'text-blue-700 hover:bg-blue-50'
+                            : 'text-slate-400 hover:text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {isVisible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-          <p className="text-xl font-bold text-slate-900 font-mono tabular-nums">
-            {pendingDrawings.length}
-          </p>
-          <p className="text-xs text-slate-500 mt-1.5">
-            {inspections.length} محضر فحص مسجل
-          </p>
-        </div>
+        )}
+
+        {/* KPI Strip */}
+        {visibleCards.length === 0 ? (
+          <div className="bg-white border border-slate-200 rounded-xl p-6 text-center space-y-2">
+            <p className="text-xs font-medium text-slate-600">
+              تم إخفاء جميع البطاقات الإحصائية حالياً بناءً على تفضيلاتك.
+            </p>
+            <button
+              type="button"
+              onClick={resetPrefs}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>إظهار البطاقات الافتراضية</span>
+            </button>
+          </div>
+        ) : (
+          <div className={`grid ${kpiGridCols} gap-4`}>
+            {visibleCards.map((card, vIdx) => {
+              const isDragging = draggedId === card.id;
+              const isDragTarget = dragOverId === card.id && draggedId !== card.id;
+              return (
+                <div
+                  key={card.id}
+                  draggable
+                  onDragStart={(e) => {
+                    setDraggedId(card.id);
+                    e.dataTransfer.effectAllowed = 'move';
+                    e.dataTransfer.setData('text/plain', card.id);
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                    if (dragOverId !== card.id) setDragOverId(card.id);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverId === card.id) setDragOverId(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    const src = (draggedId || e.dataTransfer.getData('text/plain')) as KpiCardId;
+                    if (src) reorderCards(src, card.id);
+                    setDraggedId(null);
+                    setDragOverId(null);
+                  }}
+                  onDragEnd={() => {
+                    setDraggedId(null);
+                    setDragOverId(null);
+                  }}
+                  className={`group bg-white border rounded-xl p-5 transition-colors select-none cursor-grab active:cursor-grabbing ${
+                    isDragging
+                      ? 'opacity-45 border-blue-400'
+                      : isDragTarget
+                      ? 'border-blue-600 bg-blue-50/30'
+                      : 'border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-slate-500 text-xs mb-2">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <GripVertical
+                        className={`w-3.5 h-3.5 text-slate-400 shrink-0 transition-opacity ${
+                          isCustomizing ? 'opacity-100' : 'opacity-35 group-hover:opacity-100'
+                        }`}
+                      />
+                      <span className="truncate">{card.title}</span>
+                    </div>
+                    <div
+                      className="flex items-center gap-1 shrink-0"
+                      onMouseDown={(e) => e.stopPropagation()}
+                    >
+                      {isCustomizing ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={vIdx === 0}
+                            onClick={() => moveCardStep(card.id, 'prev', true)}
+                            title="تحريك لليمين"
+                            aria-label={`تحريك ${card.title} لليمين`}
+                            className="p-1 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowRight className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={vIdx === visibleCards.length - 1}
+                            onClick={() => moveCardStep(card.id, 'next', true)}
+                            title="تحريك لليسار"
+                            aria-label={`تحريك ${card.title} لليسار`}
+                            className="p-1 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded disabled:opacity-30 cursor-pointer"
+                          >
+                            <ArrowLeft className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleCardVisibility(card.id)}
+                            title="إخفاء البطاقة"
+                            aria-label={`إخفاء ${card.title}`}
+                            className="p-1 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                          >
+                            <EyeOff className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      ) : (
+                        card.icon
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-xl font-bold text-slate-900 font-mono tabular-nums">
+                    {card.value}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1.5">{card.subtitle}</p>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Stage Distribution */}
