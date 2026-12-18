@@ -707,6 +707,8 @@ export async function updateWorkspacePrintSettings(
   printSettings: PrintBrandingSettings
 ): Promise<void> {
   const path = `workspaces/${workspaceId}`;
+  const topMm = Math.min(80, Math.max(10, Number(printSettings.preprintedTopMm ?? 34) || 34));
+  const bottomMm = Math.min(60, Math.max(10, Number(printSettings.preprintedBottomMm ?? 22) || 22));
   try {
     await updateDoc(doc(db, path), {
       printSettings: {
@@ -723,6 +725,10 @@ export async function updateWorkspacePrintSettings(
         salesOrderFormCode: clampStr(printSettings.salesOrderFormCode, 40),
         salesOrderIssueNo: clampStr(printSettings.salesOrderIssueNo, 40),
         stampLabel: clampStr(printSettings.stampLabel, 120),
+        defaultPaperMode: printSettings.defaultPaperMode === 'preprinted' ? 'preprinted' : 'colored',
+        preprintedTopMm: topMm,
+        preprintedBottomMm: bottomMm,
+        showCoverShowcase: printSettings.showCoverShowcase !== false,
       },
       updatedAt: serverTimestamp(),
     });

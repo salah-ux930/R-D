@@ -17,7 +17,7 @@
 
 @page {
   size: A4 portrait;
-  margin: 7mm;
+  margin: 5mm;
 }
 
 @media print {
@@ -74,9 +74,9 @@
     border: none !important;
     border-radius: 0 !important;
     margin: 0 !important;
-    padding: 4mm 5mm !important;
+    padding: 3mm 4mm !important;
     width: 100% !important;
-    min-height: 278mm !important;
+    min-height: 282mm !important;
     page-break-after: always !important;
     break-after: page !important;
   }

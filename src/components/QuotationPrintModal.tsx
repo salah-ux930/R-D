@@ -3,6 +3,7 @@ import { Printer, Settings2, X } from 'lucide-react';
 import {
   DEFAULT_QUOTATION_TERMS,
   type CurrencyCode,
+  type PrintPaperMode,
   type Quotation,
   type Workspace,
 } from '../types/erp';
@@ -10,7 +11,9 @@ import {
   PrintCoverProductShowcase,
   PrintFooter,
   PrintHeader,
+  PrintPaperModeToolbarControls,
   PrintSettingsModal,
+  PrintStamp,
   resolvePrintSettings,
 } from './PrintBrandChrome';
 
@@ -55,10 +58,16 @@ export function QuotationPrintModal({
     .map((it, idx) => ({ item: it, index: idx + 1 }))
     .filter(({ item }) => Boolean(item.technicalOffer));
 
+  const [paperMode, setPaperMode] = useState<PrintPaperMode>(brand.defaultPaperMode ?? 'colored');
+  const [topMm, setTopMm] = useState<number>(brand.preprintedTopMm ?? 34);
+  const [bottomMm, setBottomMm] = useState<number>(brand.preprintedBottomMm ?? 22);
   const [includeCover, setIncludeCover] = useState(true);
+  const [includeShowcase, setIncludeShowcase] = useState(brand.showCoverShowcase !== false);
   const [includeFinancial, setIncludeFinancial] = useState(true);
   const [includeTechOffers, setIncludeTechOffers] = useState(techItems.length > 0);
   const [showBrandSettings, setShowBrandSettings] = useState(false);
+
+  const isColored = paperMode === 'colored';
 
   const terms =
     quotation.generalTerms && quotation.generalTerms.length > 0
@@ -78,11 +87,53 @@ export function QuotationPrintModal({
     >
       <div className="print-modal-card bg-slate-100 border border-slate-300 rounded-xl max-w-[230mm] w-full overflow-hidden shadow-2xl my-2">
         {/* Interactive Print Toolbar */}
-        <div className="no-print bg-white px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-10">
-          <div className="flex flex-wrap items-center gap-4 text-xs">
-            <span className="font-bold text-slate-900">
-              معاينة طباعة عرض السعر ({quotation.quoteNumber})
-            </span>
+        <div className="no-print bg-white px-5 py-3 border-b border-slate-200 space-y-2.5 sticky top-0 z-10">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <span className="font-bold text-slate-900">
+                معاينة طباعة عرض السعر ({quotation.quoteNumber})
+              </span>
+              <PrintPaperModeToolbarControls
+                paperMode={paperMode}
+                onPaperModeChange={setPaperMode}
+                topMm={topMm}
+                bottomMm={bottomMm}
+                onTopMmChange={setTopMm}
+                onBottomMmChange={setBottomMm}
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              {canManagePrintSettings && workspace && (
+                <button
+                  type="button"
+                  onClick={() => setShowBrandSettings(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span>تخصيص الترويسة والهوامش</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1f2c78] rounded-lg hover:bg-[#192363] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>طباعة / حفظ PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
+                title="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-slate-100 text-xs">
             <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -92,6 +143,17 @@ export function QuotationPrintModal({
               />
               <span>صفحة الغلاف</span>
             </label>
+            {includeCover && (
+              <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includeShowcase}
+                  onChange={(e) => setIncludeShowcase(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-700"
+                />
+                <span>صور المنتجات التعريفية</span>
+              </label>
+            )}
             <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -113,52 +175,35 @@ export function QuotationPrintModal({
               </label>
             )}
           </div>
-
-          <div className="flex items-center gap-2">
-            {canManagePrintSettings && workspace && (
-              <button
-                type="button"
-                onClick={() => setShowBrandSettings(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-              >
-                <Settings2 className="w-3.5 h-3.5" />
-                <span>تخصيص الترويسة</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>طباعة / حفظ PDF</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
-              title="إغلاق"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
         </div>
 
         {/* Pages Container */}
         <div className="print-pages-stack p-5 flex flex-col items-center gap-6 bg-slate-200/70">
           {/* PAGE 1: COVER SHEET */}
           {includeCover && (
-            <section className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-7 flex flex-col justify-between shadow-sm">
+            <section className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-6 flex flex-col justify-between shadow-sm">
               <div>
-                <PrintHeader settings={brand} />
+                <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
 
                 {/* Form Code + Main Title */}
-                <div className="flex items-center justify-between mt-3 mb-2">
+                <div className="flex items-center justify-between mt-2.5 mb-2.5">
                   <div className="w-40" />
-                  <h1 className="text-[20px] font-extrabold text-slate-900 underline underline-offset-4">
+                  <h1
+                    className={`text-[21px] font-extrabold underline underline-offset-4 ${
+                      isColored
+                        ? 'text-[#1f2c78] decoration-[#eab308]'
+                        : 'text-slate-900 decoration-slate-900'
+                    }`}
+                  >
                     عرض أسعار
                   </h1>
-                  <div className="w-40 border border-slate-900 px-3 py-0.5 text-center font-mono text-[11px] font-semibold">
+                  <div
+                    className={`w-40 border px-3 py-0.5 text-center font-mono text-[11px] font-bold ${
+                      isColored
+                        ? 'border-[#1f2c78] bg-[#f3f0ea] text-[#1f2c78]'
+                        : 'border-slate-900 bg-white text-slate-900'
+                    }`}
+                  >
                     {brand.quotationFormCode}
                   </div>
                 </div>
@@ -168,18 +213,30 @@ export function QuotationPrintModal({
                   <tbody>
                     {/* Row 1: Date & Quote Number */}
                     <tr>
-                      <td className="w-[20%] bg-[#e6e1d5] border border-slate-900 px-2.5 py-1.5 text-center">
+                      <td
+                        className={`w-[20%] border border-slate-900 px-2.5 py-1.5 text-center ${
+                          isColored ? 'bg-[#e6e1d5] text-slate-900' : 'bg-slate-100 text-slate-900'
+                        }`}
+                      >
                         التاريخ
                       </td>
-                      <td className="w-[30%] border border-slate-900 px-2.5 py-1.5 text-center font-mono">
+                      <td className="w-[30%] border border-slate-900 px-2.5 py-1.5 text-center font-mono tabular-nums">
                         {formatSlashDate(quotation.issueDate)}
                       </td>
-                      <td className="w-[22%] bg-[#e6e1d5] border border-slate-900 px-2.5 py-1.5 text-center">
+                      <td
+                        className={`w-[22%] border border-slate-900 px-2.5 py-1.5 text-center ${
+                          isColored ? 'bg-[#e6e1d5] text-slate-900' : 'bg-slate-100 text-slate-900'
+                        }`}
+                      >
                         رقم عرض السعر
                       </td>
                       <td
                         dir="ltr"
-                        className="w-[28%] bg-[#e11d24] text-black border border-slate-900 px-2.5 py-1.5 text-center font-mono font-extrabold"
+                        className={`w-[28%] border border-slate-900 px-2.5 py-1.5 text-center font-mono font-extrabold ${
+                          isColored
+                            ? 'bg-[#c81e1e] text-white'
+                            : 'bg-slate-100 text-slate-900'
+                        }`}
                       >
                         {quotation.quoteNumber}
                         {quotation.currentVersion > 1 ? ` REV ${quotation.currentVersion}` : ''}
@@ -188,13 +245,21 @@ export function QuotationPrintModal({
 
                     {/* Row 2: Project Name & Contact Phone */}
                     <tr>
-                      <td className="bg-[#e6e1d5] border border-slate-900 px-2.5 py-1.5 text-center">
+                      <td
+                        className={`border border-slate-900 px-2.5 py-1.5 text-center ${
+                          isColored ? 'bg-[#e6e1d5]' : 'bg-slate-100'
+                        }`}
+                      >
                         اسم المشروع / العملية
                       </td>
                       <td className="border border-slate-900 px-2.5 py-1.5 text-center">
                         {quotation.projectName}
                       </td>
-                      <td className="bg-[#e6e1d5] border border-slate-900 px-2.5 py-1.5 text-center">
+                      <td
+                        className={`border border-slate-900 px-2.5 py-1.5 text-center ${
+                          isColored ? 'bg-[#e6e1d5]' : 'bg-slate-100'
+                        }`}
+                      >
                         رقم هاتف للتواصل
                       </td>
                       <td dir="ltr" className="border border-slate-900 px-2.5 py-1.5 text-center font-mono">
@@ -204,7 +269,11 @@ export function QuotationPrintModal({
 
                     {/* Row 3: Customer Name */}
                     <tr>
-                      <td className="bg-[#e6e1d5] border border-slate-900 px-2.5 py-1.5 text-center">
+                      <td
+                        className={`border border-slate-900 px-2.5 py-1.5 text-center ${
+                          isColored ? 'bg-[#e6e1d5]' : 'bg-slate-100'
+                        }`}
+                      >
                         إلى السادة
                       </td>
                       <td colSpan={3} className="border border-slate-900 px-3 py-1.5 text-center">
@@ -214,7 +283,11 @@ export function QuotationPrintModal({
 
                     {/* Row 4: Attention To */}
                     <tr>
-                      <td className="bg-[#e6e1d5] border border-slate-900 px-2.5 py-1.5 text-center">
+                      <td
+                        className={`border border-slate-900 px-2.5 py-1.5 text-center ${
+                          isColored ? 'bg-[#e6e1d5]' : 'bg-slate-100'
+                        }`}
+                      >
                         عناية
                       </td>
                       <td colSpan={3} className="border border-slate-900 px-3 py-1.5 text-center">
@@ -224,13 +297,21 @@ export function QuotationPrintModal({
 
                     {/* Row 5: Customer Phone & Fax */}
                     <tr>
-                      <td className="bg-[#e6e1d5] border border-slate-900 px-2.5 py-1.5 text-center">
+                      <td
+                        className={`border border-slate-900 px-2.5 py-1.5 text-center ${
+                          isColored ? 'bg-[#e6e1d5]' : 'bg-slate-100'
+                        }`}
+                      >
                         رقم التليفون
                       </td>
                       <td dir="ltr" className="border border-slate-900 px-2.5 py-1.5 text-center font-mono">
                         {quotation.customerPhone || '—'}
                       </td>
-                      <td className="bg-[#e6e1d5] border border-slate-900 px-2.5 py-1.5 text-center">
+                      <td
+                        className={`border border-slate-900 px-2.5 py-1.5 text-center ${
+                          isColored ? 'bg-[#e6e1d5]' : 'bg-slate-100'
+                        }`}
+                      >
                         رقم الفاكس
                       </td>
                       <td dir="ltr" className="border border-slate-900 px-2.5 py-1.5 text-center font-mono">
@@ -240,7 +321,11 @@ export function QuotationPrintModal({
 
                     {/* Row 6: Email */}
                     <tr>
-                      <td className="bg-[#e6e1d5] border border-slate-900 px-2.5 py-1.5 text-center">
+                      <td
+                        className={`border border-slate-900 px-2.5 py-1.5 text-center ${
+                          isColored ? 'bg-[#e6e1d5]' : 'bg-slate-100'
+                        }`}
+                      >
                         الإيميل
                       </td>
                       <td colSpan={3} dir="ltr" className="border border-slate-900 px-3 py-1.5 text-center font-mono">
@@ -250,25 +335,37 @@ export function QuotationPrintModal({
                   </tbody>
                 </table>
 
-                <PrintCoverProductShowcase />
+                {includeShowcase && <PrintCoverProductShowcase />}
               </div>
 
-              <PrintFooter settings={brand} />
+              <PrintFooter settings={brand} paperMode={paperMode} bottomMm={bottomMm} />
             </section>
           )}
 
           {/* PAGE 2: FINANCIAL OFFER & GENERAL TERMS */}
           {includeFinancial && (
-            <section className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-7 flex flex-col justify-between shadow-sm">
+            <section className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-6 flex flex-col justify-between shadow-sm">
               <div>
-                <PrintHeader settings={brand} />
+                <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
 
-                <div className="flex items-center justify-between mt-2 mb-3">
+                <div className="flex items-center justify-between mt-2 mb-2.5">
                   <div className="w-40" />
-                  <h2 className="text-[19px] font-extrabold text-slate-900 underline underline-offset-4">
+                  <h2
+                    className={`text-[19px] font-extrabold underline underline-offset-4 ${
+                      isColored
+                        ? 'text-[#1f2c78] decoration-[#eab308]'
+                        : 'text-slate-900 decoration-slate-900'
+                    }`}
+                  >
                     العرض المالي
                   </h2>
-                  <div className="w-40 border border-slate-900 px-3 py-0.5 text-center font-mono text-[11px] font-semibold">
+                  <div
+                    className={`w-40 border px-3 py-0.5 text-center font-mono text-[11px] font-bold ${
+                      isColored
+                        ? 'border-[#1f2c78] bg-[#f3f0ea] text-[#1f2c78]'
+                        : 'border-slate-900 bg-white text-slate-900'
+                    }`}
+                  >
                     {brand.quotationFormCode}
                   </div>
                 </div>
@@ -276,43 +373,52 @@ export function QuotationPrintModal({
                 {/* Line Items Table */}
                 <table className="w-full border-collapse border-2 border-slate-900 text-[12px]">
                   <thead>
-                    <tr className="bg-[#f3f0ea] font-bold text-slate-900">
-                      <th className="border border-slate-900 py-2 px-2 w-10 text-center">م</th>
-                      <th className="border border-slate-900 py-2 px-3 text-center">التوصيف</th>
-                      <th className="border border-slate-900 py-2 px-2 w-16 text-center">الوحدة</th>
-                      <th className="border border-slate-900 py-2 px-2 w-16 text-center">الكمية</th>
-                      <th className="border border-slate-900 py-2 px-2 w-28 text-center">سعر الوحدة</th>
-                      <th className="border border-slate-900 py-2 px-2 w-28 text-center">الإجمالي</th>
+                    <tr
+                      className={`font-bold ${
+                        isColored
+                          ? 'bg-[#1f2c78] text-white'
+                          : 'bg-slate-100 text-slate-900'
+                      }`}
+                    >
+                      <th className="border border-slate-900 py-1.5 px-2 w-10 text-center">م</th>
+                      <th className="border border-slate-900 py-1.5 px-3 text-center">التوصيف</th>
+                      <th className="border border-slate-900 py-1.5 px-2 w-16 text-center">الوحدة</th>
+                      <th className="border border-slate-900 py-1.5 px-2 w-16 text-center">الكمية</th>
+                      <th className="border border-slate-900 py-1.5 px-2 w-28 text-center">سعر الوحدة</th>
+                      <th className="border border-slate-900 py-1.5 px-2 w-28 text-center">الإجمالي</th>
                     </tr>
                   </thead>
                   <tbody>
                     {quotation.items.map((it, idx) => (
-                      <tr key={it.id}>
-                        <td className="border border-slate-900 py-2 px-2 text-center font-mono font-semibold">
+                      <tr
+                        key={it.id}
+                        className={isColored && idx % 2 === 1 ? 'bg-[#faf8f5]' : 'bg-white'}
+                      >
+                        <td className="border border-slate-900 py-1.5 px-2 text-center font-mono font-semibold">
                           {idx + 1}
                         </td>
-                        <td className="border border-slate-900 py-2 px-3 text-center font-medium leading-relaxed">
+                        <td className="border border-slate-900 py-1.5 px-3 text-center font-medium leading-relaxed">
                           {it.description}
                         </td>
-                        <td className="border border-slate-900 py-2 px-2 text-center">{it.unit}</td>
-                        <td className="border border-slate-900 py-2 px-2 text-center font-mono tabular-nums">
+                        <td className="border border-slate-900 py-1.5 px-2 text-center">{it.unit}</td>
+                        <td className="border border-slate-900 py-1.5 px-2 text-center font-mono tabular-nums">
                           {formatNum(it.quantity)}
                         </td>
-                        <td className="border border-slate-900 py-2 px-2 text-center font-mono tabular-nums">
+                        <td className="border border-slate-900 py-1.5 px-2 text-center font-mono tabular-nums">
                           {formatNum(it.unitPrice, 2)}
                         </td>
-                        <td className="border border-slate-900 py-2 px-2 text-center font-mono font-semibold tabular-nums">
+                        <td className="border border-slate-900 py-1.5 px-2 text-center font-mono font-semibold tabular-nums">
                           {formatNum(it.total, 0)}
                         </td>
                       </tr>
                     ))}
 
                     {/* Subtotal Row */}
-                    <tr className="font-extrabold">
-                      <td colSpan={5} className="border border-slate-900 py-2 px-3 text-center">
+                    <tr className={`font-extrabold ${isColored ? 'bg-[#f3f0ea]' : 'bg-slate-50'}`}>
+                      <td colSpan={5} className="border border-slate-900 py-1.5 px-3 text-center">
                         الإجمالي ({currencyLabel})
                       </td>
-                      <td className="border border-slate-900 py-2 px-2 text-center font-mono tabular-nums">
+                      <td className="border border-slate-900 py-1.5 px-2 text-center font-mono tabular-nums">
                         {formatNum(quotation.subtotal, 0)}
                       </td>
                     </tr>
@@ -320,18 +426,22 @@ export function QuotationPrintModal({
                 </table>
 
                 {/* VAT Note */}
-                <p className="text-center font-extrabold text-[13px] my-2 text-slate-900">
+                <p
+                  className={`text-center font-extrabold text-[12.5px] my-1.5 ${
+                    isColored ? 'text-[#c81e1e]' : 'text-slate-900'
+                  }`}
+                >
                   بإضافة {quotation.taxRate}% قيمة الضريبة المضافة
                 </p>
 
                 {/* Grand Total Bar */}
-                <table className="w-full border-collapse border-2 border-slate-900 text-[12.5px] font-extrabold mb-5">
+                <table className="w-full border-collapse border-2 border-slate-900 text-[12.5px] font-extrabold mb-3.5">
                   <tbody>
-                    <tr>
-                      <td className="border border-slate-900 py-2 px-3 text-center">
+                    <tr className={isColored ? 'bg-[#e6e1d5] text-[#1f2c78]' : 'bg-slate-100 text-slate-900'}>
+                      <td className="border border-slate-900 py-1.5 px-3 text-center">
                         الإجمالي شامل ضريبة القيمة المضافة ({currencyLabel})
                       </td>
-                      <td className="border border-slate-900 py-2 px-2 w-28 text-center font-mono tabular-nums">
+                      <td className="border border-slate-900 py-1.5 px-2 w-28 text-center font-mono tabular-nums">
                         {formatNum(quotation.totalAmount, 0)}
                       </td>
                     </tr>
@@ -339,40 +449,45 @@ export function QuotationPrintModal({
                 </table>
 
                 {/* General Terms */}
-                <div className="text-[11.5px] text-slate-900 space-y-1.5 leading-relaxed mt-4">
-                  <p className="font-extrabold underline underline-offset-4 text-[12.5px] mb-2">
+                <div className="text-[11px] text-slate-900 space-y-1 leading-relaxed mt-3">
+                  <p
+                    className={`font-extrabold underline underline-offset-4 text-[12px] mb-1.5 ${
+                      isColored ? 'text-[#1f2c78]' : 'text-slate-900'
+                    }`}
+                  >
                     الشروط العامة:
                   </p>
                   {terms.map((clause, idx) => (
-                    <div key={idx} className="flex items-start gap-3">
-                      <span className="font-mono font-bold w-4 shrink-0 text-center">{idx + 1}</span>
+                    <div key={idx} className="flex items-start gap-2.5">
+                      <span
+                        className={`font-mono font-bold w-4 shrink-0 text-center ${
+                          isColored ? 'text-[#1f2c78]' : 'text-slate-900'
+                        }`}
+                      >
+                        {idx + 1}
+                      </span>
                       <p className="flex-1 font-medium">{clause}</p>
                     </div>
                   ))}
                   {quotation.notes && (
-                    <div className="pt-2 text-[11px] text-slate-700">
+                    <div className="pt-1.5 text-[11px] text-slate-700">
                       <strong>ملاحظات إضافية:</strong> {quotation.notes}
                     </div>
                   )}
                 </div>
 
-                {/* Closing & Company Stamp */}
-                <div className="mt-6 flex items-end justify-between px-4">
+                {/* Closing & Official Company Stamp */}
+                <div className="mt-4 flex items-center justify-between px-4">
                   <p className="text-[12.5px] font-bold text-slate-900 mx-auto">
                     وتفضلوا بقبول وافر الاحترام والتحية ,,,
                   </p>
                 </div>
-                <div className="mt-4 flex justify-end pl-6">
-                  <div className="text-center space-y-1.5">
-                    <p className="text-[12px] font-bold text-slate-900">{brand.stampLabel}</p>
-                    <div className="border-2 border-blue-700/70 rounded px-3 py-1 inline-flex items-center gap-1.5 text-[9.5px] font-mono font-bold text-blue-800/80">
-                      <span>{brand.companyNameEn.split(' ').slice(0, 2).join(' ').toUpperCase()}</span>
-                    </div>
-                  </div>
+                <div className="mt-2.5 flex justify-end pl-6">
+                  <PrintStamp settings={brand} paperMode={paperMode} />
                 </div>
               </div>
 
-              <PrintFooter settings={brand} />
+              <PrintFooter settings={brand} paperMode={paperMode} bottomMm={bottomMm} />
             </section>
           )}
 
@@ -384,14 +499,18 @@ export function QuotationPrintModal({
               return (
                 <section
                   key={item.id}
-                  className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-7 flex flex-col justify-between shadow-sm"
+                  className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-6 flex flex-col justify-between shadow-sm"
                 >
                   <div>
-                    <PrintHeader settings={brand} />
+                    <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
 
                     <h2
                       dir="ltr"
-                      className="text-center text-[18px] font-extrabold text-slate-900 underline underline-offset-4 mt-2 mb-4"
+                      className={`text-center text-[18px] font-extrabold underline underline-offset-4 mt-1.5 mb-3 ${
+                        isColored
+                          ? 'text-[#1f2c78] decoration-[#eab308]'
+                          : 'text-slate-900 decoration-slate-900'
+                      }`}
                     >
                       Technical offer
                     </h2>
@@ -399,20 +518,24 @@ export function QuotationPrintModal({
                     {/* Item Title & QTY Bar */}
                     <table dir="ltr" className="w-full border-collapse border-2 border-slate-900 text-[12px]">
                       <thead>
-                        <tr className="bg-[#f3f0ea] font-bold">
+                        <tr
+                          className={`font-bold ${
+                            isColored ? 'bg-[#1f2c78] text-white' : 'bg-slate-100 text-slate-900'
+                          }`}
+                        >
                           <th className="border border-slate-900 py-1.5 px-2 w-14 text-center">Item</th>
                           <th dir="rtl" className="border border-slate-900 py-1.5 px-3 text-center">
                             {item.description}
                           </th>
                           <th className="border border-slate-900 py-1.5 px-2 w-24 text-center">QTY</th>
-                          <th className="border border-slate-900 py-1.5 px-2 w-24 text-center font-mono">
+                          <th className="border border-slate-900 py-1.5 px-2 w-24 text-center font-mono tabular-nums">
                             {formatNum(item.quantity)}
                           </th>
                         </tr>
                       </thead>
                       <tbody>
                         {/* Item index + 2-column Spec headers */}
-                        <tr className="font-bold bg-white">
+                        <tr className={`font-bold ${isColored ? 'bg-[#f3f0ea]' : 'bg-white'}`}>
                           <td className="border border-slate-900 py-1 px-2 text-center font-mono">
                             {index}
                           </td>
@@ -433,7 +556,9 @@ export function QuotationPrintModal({
                               {rIdx === 0 && (
                                 <td
                                   rowSpan={maxSpecs}
-                                  className="border border-slate-900 p-1 text-center align-middle font-bold"
+                                  className={`border border-slate-900 p-1 text-center align-middle font-bold ${
+                                    isColored ? 'bg-[#faf8f5]' : 'bg-white'
+                                  }`}
                                 >
                                   <div
                                     dir="rtl"
@@ -459,7 +584,11 @@ export function QuotationPrintModal({
                         })}
 
                         {/* BOM Header */}
-                        <tr className="bg-[#e6e1d5] font-bold text-[11.5px]">
+                        <tr
+                          className={`font-bold text-[11.5px] ${
+                            isColored ? 'bg-[#e6e1d5] text-slate-900' : 'bg-slate-100 text-slate-900'
+                          }`}
+                        >
                           <th className="border border-slate-900 py-1.5 px-2 text-center">QTY</th>
                           <th className="border border-slate-900 py-1.5 px-2 text-center">DESCRIPTION</th>
                           <th className="border border-slate-900 py-1.5 px-2 text-center">TYPE</th>
@@ -470,7 +599,13 @@ export function QuotationPrintModal({
                         {offer.bomRows.map((bRow, bIdx) => (
                           <tr
                             key={bIdx}
-                            className={`text-[11px] ${bRow.isHeader ? 'bg-[#efeae4] font-extrabold' : 'bg-white'}`}
+                            className={`text-[11px] ${
+                              bRow.isHeader
+                                ? isColored
+                                  ? 'bg-[#efeae4] font-extrabold text-[#1f2c78]'
+                                  : 'bg-slate-100 font-extrabold text-slate-900'
+                                : 'bg-white'
+                            }`}
                           >
                             <td className="border border-slate-900 py-1 px-2 text-center font-mono">
                               {bRow.isHeader ? '' : bRow.qty}
@@ -490,7 +625,7 @@ export function QuotationPrintModal({
                     </table>
                   </div>
 
-                  <PrintFooter settings={brand} />
+                  <PrintFooter settings={brand} paperMode={paperMode} bottomMm={bottomMm} />
                 </section>
               );
             })}
@@ -501,7 +636,13 @@ export function QuotationPrintModal({
         <PrintSettingsModal
           workspaceId={workspace.id}
           currentSettings={workspace.printSettings}
-          onSaved={() => onNotify('تم تحديث بيانات الترويسة ونماذج الطباعة')}
+          onSaved={(saved) => {
+            setPaperMode(saved.defaultPaperMode ?? 'colored');
+            setTopMm(saved.preprintedTopMm ?? 34);
+            setBottomMm(saved.preprintedBottomMm ?? 22);
+            setIncludeShowcase(saved.showCoverShowcase !== false);
+            onNotify('تم تحديث بيانات الترويسة وإعدادات الورق');
+          }}
           onClose={() => setShowBrandSettings(false)}
         />
       )}

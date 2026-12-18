@@ -1,23 +1,58 @@
 import { useState } from 'react';
-import { Globe, Mail, MapPin, Phone, RotateCcw, X, Zap } from 'lucide-react';
-import { DEFAULT_PRINT_SETTINGS, type PrintBrandingSettings } from '../types/erp';
+import { Globe, Layers, Mail, MapPin, Palette, Phone, RotateCcw, X, Zap } from 'lucide-react';
+import {
+  DEFAULT_PRINT_SETTINGS,
+  type PrintBrandingSettings,
+  type PrintPaperMode,
+} from '../types/erp';
 import { updateWorkspacePrintSettings } from '../lib/erpService';
+import disconnectorImg from '../assets/images/mereco_disconnector_switch_1797618938008.jpg';
+import overheadLineImg from '../assets/images/mereco_overhead_line_1797618935783.jpg';
+import transmissionTowerImg from '../assets/images/mereco_transmission_tower_1797618936366.jpg';
+import lightingPolesImg from '../assets/images/mereco_lighting_poles_1797618949071.jpg';
+import switchgearImg from '../assets/images/mereco_switchgear_cabinets_1797618949101.jpg';
 
 export function resolvePrintSettings(settings?: PrintBrandingSettings | null): PrintBrandingSettings {
   return {
     ...DEFAULT_PRINT_SETTINGS,
     ...(settings || {}),
+    defaultPaperMode: settings?.defaultPaperMode === 'preprinted' ? 'preprinted' : 'colored',
+    preprintedTopMm: Math.min(80, Math.max(10, Number(settings?.preprintedTopMm ?? 34) || 34)),
+    preprintedBottomMm: Math.min(60, Math.max(10, Number(settings?.preprintedBottomMm ?? 22) || 22)),
+    showCoverShowcase: settings?.showCoverShowcase !== false,
   };
 }
 
-export function PrintHeader({ settings }: { settings: PrintBrandingSettings }) {
+interface PrintHeaderProps {
+  settings: PrintBrandingSettings;
+  paperMode?: PrintPaperMode;
+  topMm?: number;
+}
+
+export function PrintHeader({ settings, paperMode = 'colored', topMm }: PrintHeaderProps) {
+  const reservedHeight = Math.min(80, Math.max(10, Number(topMm ?? settings.preprintedTopMm ?? 34) || 34));
+
+  if (paperMode === 'preprinted') {
+    return (
+      <div
+        dir="rtl"
+        style={{ height: `${reservedHeight}mm` }}
+        className="w-full mb-2 flex items-center justify-center border border-dashed border-amber-300/90 bg-amber-50/30 rounded print:border-0 print:bg-transparent select-none"
+      >
+        <span className="no-print text-[10.5px] font-medium text-amber-800">
+          منطقة الترويسة المطبوعة مسبقاً ({reservedHeight} مم) — تُترك فارغة عند الطباعة
+        </span>
+      </div>
+    );
+  }
+
   return (
-    <div dir="rtl" className="w-full mb-3 select-none">
+    <div dir="rtl" className="w-full mb-2.5 select-none">
       <div className="flex items-center justify-between gap-2">
         {/* Arabic Navy Banner (Right in RTL) */}
         <div
-          className="flex-1 bg-[#26317a] text-white px-4 py-2.5 text-center"
-          style={{ borderBottomLeftRadius: '18px', borderTopRightRadius: '4px' }}
+          className="flex-1 bg-[#1f2c78] text-white px-4 py-2.5 text-center border-b-2 border-[#eab308]"
+          style={{ borderBottomLeftRadius: '20px', borderTopRightRadius: '4px' }}
         >
           <p className="text-[16px] font-extrabold leading-tight tracking-tight">
             {settings.companyNameAr}
@@ -27,29 +62,28 @@ export function PrintHeader({ settings }: { settings: PrintBrandingSettings }) {
           </p>
         </div>
 
-        {/* Center Geometric Emblem */}
+        {/* Center Precision Gear & Lightning Emblem */}
         <div className="w-28 shrink-0 flex flex-col items-center justify-center px-1">
-          <svg viewBox="0 0 110 72" className="w-20 h-14">
-            {/* Gear teeth around central M-bolt mark */}
-            <g fill="#26317a">
-              <circle cx="55" cy="34" r="24" />
-              <rect x="50" y="3" width="10" height="8" rx="1.5" />
-              <rect x="50" y="57" width="10" height="8" rx="1.5" />
-              <rect x="24" y="29" width="8" height="10" rx="1.5" />
-              <rect x="78" y="29" width="8" height="10" rx="1.5" />
-              <rect x="33" y="10" width="9" height="9" rx="1.5" transform="rotate(42 37.5 14.5)" />
-              <rect x="68" y="10" width="9" height="9" rx="1.5" transform="rotate(-42 72.5 14.5)" />
-              <rect x="33" y="49" width="9" height="9" rx="1.5" transform="rotate(-42 37.5 53.5)" />
-              <rect x="68" y="49" width="9" height="9" rx="1.5" transform="rotate(42 72.5 53.5)" />
+          <svg viewBox="0 0 110 74" className="w-20 h-14">
+            <g fill="#1f2c78">
+              <circle cx="55" cy="35" r="24" />
+              <rect x="50" y="4" width="10" height="8" rx="1.5" />
+              <rect x="50" y="58" width="10" height="8" rx="1.5" />
+              <rect x="24" y="30" width="8" height="10" rx="1.5" />
+              <rect x="78" y="30" width="8" height="10" rx="1.5" />
+              <rect x="33" y="11" width="9" height="9" rx="1.5" transform="rotate(42 37.5 15.5)" />
+              <rect x="68" y="11" width="9" height="9" rx="1.5" transform="rotate(-42 72.5 15.5)" />
+              <rect x="33" y="50" width="9" height="9" rx="1.5" transform="rotate(-42 37.5 54.5)" />
+              <rect x="68" y="50" width="9" height="9" rx="1.5" transform="rotate(42 72.5 54.5)" />
             </g>
-            <circle cx="55" cy="34" r="17" fill="#ffffff" />
-            {/* Stylized M / Lightning bolt inside emblem */}
+            <circle cx="55" cy="35" r="18" fill="#ffffff" stroke="#eab308" strokeWidth="1.5" />
             <path
-              d="M42 41 L49 23 L55 34 L63 18 L68 41 L62 41 L59 31 L54 41 L49 32 L46 41 Z"
-              fill="#26317a"
+              d="M41 42 L48 24 L54.5 34.5 L63.5 18 L68.5 42 L62.5 42 L59.5 31.5 L54 42 L49 33 L45.5 42 Z"
+              fill="#1f2c78"
             />
+            <polygon points="60,16 65,16 61.5,24 65.5,24 58,33 60.5,25.5 57,25.5" fill="#eab308" />
           </svg>
-          <span className="text-[7.5px] font-black tracking-wider text-[#26317a] uppercase -mt-1 whitespace-nowrap">
+          <span className="text-[7.5px] font-black tracking-wider text-[#1f2c78] uppercase -mt-1 whitespace-nowrap">
             {settings.companyNameEn.split(' ').slice(0, 2).join(' ')}
           </span>
         </div>
@@ -57,8 +91,8 @@ export function PrintHeader({ settings }: { settings: PrintBrandingSettings }) {
         {/* English Navy Banner (Left in RTL) */}
         <div
           dir="ltr"
-          className="flex-1 bg-[#26317a] text-white px-4 py-2.5 text-center"
-          style={{ borderBottomRightRadius: '18px', borderTopLeftRadius: '4px' }}
+          className="flex-1 bg-[#1f2c78] text-white px-4 py-2.5 text-center border-b-2 border-[#eab308]"
+          style={{ borderBottomRightRadius: '20px', borderTopLeftRadius: '4px' }}
         >
           <p className="text-[14px] font-extrabold leading-tight tracking-tight">
             {settings.companyNameEn}
@@ -68,34 +102,57 @@ export function PrintHeader({ settings }: { settings: PrintBrandingSettings }) {
           </p>
         </div>
       </div>
-      <div className="h-[2px] bg-[#26317a] mt-1.5" />
+      <div className="h-[2.5px] bg-[#1f2c78] mt-1.5" />
+      <div className="h-[1px] bg-[#eab308] mt-[1.5px]" />
     </div>
   );
 }
 
-export function PrintFooter({ settings }: { settings: PrintBrandingSettings }) {
+interface PrintFooterProps {
+  settings: PrintBrandingSettings;
+  paperMode?: PrintPaperMode;
+  bottomMm?: number;
+}
+
+export function PrintFooter({ settings, paperMode = 'colored', bottomMm }: PrintFooterProps) {
+  const reservedHeight = Math.min(60, Math.max(10, Number(bottomMm ?? settings.preprintedBottomMm ?? 22) || 22));
+
+  if (paperMode === 'preprinted') {
+    return (
+      <div
+        dir="rtl"
+        style={{ height: `${reservedHeight}mm` }}
+        className="w-full mt-auto flex items-center justify-center border border-dashed border-amber-300/90 bg-amber-50/30 rounded print:border-0 print:bg-transparent select-none"
+      >
+        <span className="no-print text-[10.5px] font-medium text-amber-800">
+          منطقة التذييل المطبوع مسبقاً ({reservedHeight} مم) — يُترك فارغاً عند الطباعة
+        </span>
+      </div>
+    );
+  }
+
   return (
-    <div dir="rtl" className="w-full mt-auto pt-3 select-none">
-      <div className="relative flex items-stretch bg-[#26317a] text-white overflow-hidden min-h-[46px]">
-        {/* Right Yellow Lightning Triangle */}
-        <div className="relative w-12 shrink-0 bg-[#26317a] flex items-center justify-center">
+    <div dir="rtl" className="w-full mt-auto pt-2.5 select-none">
+      <div className="h-[2px] bg-[#eab308]" />
+      <div className="relative flex items-stretch bg-[#1f2c78] text-white overflow-hidden min-h-[44px]">
+        {/* Right Yellow Lightning Corner */}
+        <div className="relative w-12 shrink-0 bg-[#1f2c78] flex items-center justify-center">
           <svg viewBox="0 0 60 60" className="w-full h-full" preserveAspectRatio="none">
-            <polygon points="60,0 60,60 8,60" fill="#eab308" />
-            <polygon points="60,12 60,60 22,60" fill="#26317a" opacity="0.12" />
+            <polygon points="60,0 60,60 6,60" fill="#eab308" />
           </svg>
-          <Zap className="w-3.5 h-3.5 text-[#26317a] fill-[#26317a] absolute bottom-1.5 right-1.5" />
+          <Zap className="w-3.5 h-3.5 text-[#1f2c78] fill-[#1f2c78] absolute bottom-1.5 right-1.5" />
         </div>
 
         {/* Center Contact Info */}
         <div className="flex-1 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[9.5px]">
           <div className="space-y-0.5">
             <div className="flex items-center gap-1.5 font-semibold">
-              <MapPin className="w-3 h-3 text-rose-400 shrink-0" />
+              <MapPin className="w-3 h-3 text-[#eab308] shrink-0" />
               <span>{settings.address}</span>
             </div>
             <div className="flex flex-wrap items-center gap-3 text-blue-100 font-mono text-[9px]">
               <span className="inline-flex items-center gap-1">
-                <Phone className="w-2.5 h-2.5 text-rose-400" />
+                <Phone className="w-2.5 h-2.5 text-[#eab308]" />
                 Tel &amp; Fax: {settings.telFax}
               </span>
               <span>Mob.: {settings.mobiles}</span>
@@ -104,125 +161,125 @@ export function PrintFooter({ settings }: { settings: PrintBrandingSettings }) {
 
           <div dir="ltr" className="space-y-0.5 text-left font-mono text-[9px] text-blue-100">
             <div className="flex items-center gap-1.5">
-              <Globe className="w-3 h-3 text-sky-300 shrink-0" />
+              <Globe className="w-3 h-3 text-[#eab308] shrink-0" />
               <span>{settings.website}</span>
             </div>
             <div className="flex items-center gap-1.5">
-              <Mail className="w-3 h-3 text-sky-300 shrink-0" />
+              <Mail className="w-3 h-3 text-[#eab308] shrink-0" />
               <span>{settings.email}</span>
             </div>
           </div>
         </div>
 
-        {/* Left Yellow Lightning Triangle */}
-        <div className="relative w-12 shrink-0 bg-[#26317a] flex items-center justify-center">
+        {/* Left Yellow Lightning Corner */}
+        <div className="relative w-12 shrink-0 bg-[#1f2c78] flex items-center justify-center">
           <svg viewBox="0 0 60 60" className="w-full h-full" preserveAspectRatio="none">
-            <polygon points="0,0 0,60 52,60" fill="#eab308" />
+            <polygon points="0,0 0,60 54,60" fill="#eab308" />
           </svg>
-          <Zap className="w-3.5 h-3.5 text-[#26317a] fill-[#26317a] absolute bottom-1.5 left-1.5" />
+          <Zap className="w-3.5 h-3.5 text-[#1f2c78] fill-[#1f2c78] absolute bottom-1.5 left-1.5" />
         </div>
       </div>
     </div>
   );
 }
 
+export function PrintStamp({
+  settings,
+  paperMode = 'colored',
+}: {
+  settings: PrintBrandingSettings;
+  paperMode?: PrintPaperMode;
+}) {
+  const shortEn = settings.companyNameEn.split(' ').slice(0, 2).join(' ').toUpperCase();
+  const inkColor = paperMode === 'colored' ? '#1f2c78' : '#334155';
+
+  return (
+    <div className="flex flex-col items-center text-center select-none">
+      <p className="text-[11.5px] font-bold text-slate-900 mb-1">{settings.stampLabel}</p>
+      <div
+        className="w-32 h-16 rounded-[999px] border-2 flex flex-col items-center justify-center px-2 py-1"
+        style={{ borderColor: inkColor, color: inkColor }}
+      >
+        <div className="text-[9.5px] font-extrabold leading-tight truncate max-w-full">
+          {settings.stampLabel}
+        </div>
+        <div className="w-20 h-[1px] my-0.5 opacity-50" style={{ backgroundColor: inkColor }} />
+        <div className="text-[8px] font-mono font-bold tracking-wider">{shortEn}</div>
+      </div>
+    </div>
+  );
+}
+
+function CoverPhotoSlot({
+  src,
+  alt,
+  fallbackTitle,
+  imgClassName,
+}: {
+  src: string;
+  alt: string;
+  fallbackTitle: string;
+  imgClassName: string;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  if (failed) {
+    return (
+      <div className="w-full h-full bg-slate-100 flex flex-col items-center justify-center p-2 text-center">
+        <Zap className="w-6 h-6 text-[#1f2c78] mb-1" />
+        <span className="text-[10px] font-bold text-slate-700">{fallbackTitle}</span>
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={imgClassName}
+    />
+  );
+}
+
 export function PrintCoverProductShowcase() {
   return (
-    <div className="my-4 space-y-2.5 select-none">
-      {/* Row 1: Two wide cards */}
+    <div className="my-3.5 space-y-2.5 select-none">
+      {/* Row 1: Two wide cards matching ME-TS-301 Page 1 */}
       <div className="grid grid-cols-2 gap-2.5">
-        {/* 3-Pole Disconnector / DOF Switch Assembly */}
-        <div className="bg-slate-200 border border-slate-300 rounded p-2 h-36 flex items-center justify-center overflow-hidden">
-          <svg viewBox="0 0 320 140" className="w-full h-full">
-            <rect width="320" height="140" fill="#e2e8f0" rx="4" />
-            {/* Galvanized steel base rails */}
-            <polygon points="35,95 270,35 282,42 47,102" fill="#94a3b8" stroke="#64748b" strokeWidth="1" />
-            <polygon points="65,118 295,58 307,65 77,125" fill="#94a3b8" stroke="#64748b" strokeWidth="1" />
-            {/* 3 Insulator & copper blade assemblies */}
-            {[0, 1, 2].map((idx) => {
-              const xOff = idx * 72;
-              const yOff = -idx * 18;
-              return (
-                <g key={idx} transform={`translate(${xOff}, ${yOff})`}>
-                  {/* Back post insulator */}
-                  <rect x="64" y="56" width="12" height="24" rx="2" fill="#b91c1c" />
-                  <ellipse cx="70" cy="61" rx="9" ry="2.5" fill="#dc2626" />
-                  <ellipse cx="70" cy="69" rx="9" ry="2.5" fill="#dc2626" />
-                  <ellipse cx="70" cy="77" rx="9" ry="2.5" fill="#dc2626" />
-                  {/* Front post insulator */}
-                  <rect x="96" y="76" width="12" height="24" rx="2" fill="#b91c1c" />
-                  <ellipse cx="102" cy="81" rx="9" ry="2.5" fill="#dc2626" />
-                  <ellipse cx="102" cy="89" rx="9" ry="2.5" fill="#dc2626" />
-                  <ellipse cx="102" cy="97" rx="9" ry="2.5" fill="#dc2626" />
-                  {/* Copper Knife Blade */}
-                  <line x1="70" y1="54" x2="103" y2="74" stroke="#d97706" strokeWidth="4.5" strokeLinecap="round" />
-                  <circle cx="70" cy="54" r="3.5" fill="#92400e" />
-                  <circle cx="102" cy="75" r="3.5" fill="#92400e" />
-                </g>
-              );
-            })}
-          </svg>
+        <div className="bg-slate-100 border border-slate-300 rounded h-36 overflow-hidden">
+          <CoverPhotoSlot
+            src={disconnectorImg}
+            alt="Three-pole medium voltage disconnector switch assembly"
+            fallbackTitle="Disconnector Switches"
+            imgClassName="w-full h-full object-cover"
+          />
         </div>
 
-        {/* Overhead Distribution Line & Technicians */}
-        <div className="bg-sky-600 border border-slate-300 rounded h-36 overflow-hidden relative">
-          <svg viewBox="0 0 320 140" className="w-full h-full" preserveAspectRatio="xMidYMid slice">
-            <defs>
-              <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#0284c7" />
-                <stop offset="100%" stopColor="#7dd3fc" />
-              </linearGradient>
-            </defs>
-            <rect width="320" height="140" fill="url(#skyGrad)" />
-            {/* Lattice Utility Pole */}
-            <polygon points="150,140 165,24 176,24 194,140" fill="none" stroke="#cbd5e1" strokeWidth="3" />
-            <line x1="154" y1="120" x2="188" y2="100" stroke="#e2e8f0" strokeWidth="2" />
-            <line x1="188" y1="120" x2="156" y2="100" stroke="#e2e8f0" strokeWidth="2" />
-            <line x1="158" y1="95" x2="184" y2="76" stroke="#e2e8f0" strokeWidth="2" />
-            <line x1="184" y1="95" x2="160" y2="76" stroke="#e2e8f0" strokeWidth="2" />
-            <line x1="162" y1="70" x2="180" y2="52" stroke="#e2e8f0" strokeWidth="2" />
-            {/* Cross Arms */}
-            <line x1="120" y1="42" x2="220" y2="42" stroke="#475569" strokeWidth="4" />
-            <line x1="128" y1="64" x2="212" y2="64" stroke="#475569" strokeWidth="3.5" />
-            {/* Conductors */}
-            <path d="M0,25 Q60,46 125,42 T250,42 T320,30" fill="none" stroke="#1e293b" strokeWidth="1.4" />
-            <path d="M0,48 Q65,68 132,64 T245,64 T320,52" fill="none" stroke="#1e293b" strokeWidth="1.4" />
-            {/* Technicians silhouettes with safety helmets */}
-            <circle cx="145" cy="54" r="5" fill="#facc15" />
-            <path d="M138,60 Q145,58 151,70 L147,84 L139,78 Z" fill="#1d4ed8" />
-            <circle cx="192" cy="70" r="5" fill="#facc15" />
-            <path d="M185,76 Q193,74 198,86 L193,100 L186,93 Z" fill="#1e40af" />
-          </svg>
+        <div className="bg-sky-700 border border-slate-300 rounded h-36 overflow-hidden">
+          <CoverPhotoSlot
+            src={overheadLineImg}
+            alt="Overhead electrical distribution lines and utility engineers"
+            fallbackTitle="Overhead Power Lines"
+            imgClassName="w-full h-full object-cover"
+          />
         </div>
       </div>
 
-      {/* Row 2: Three cards matching PDF cover */}
+      {/* Row 2: Three cards matching ME-TS-301 Page 1 */}
       <div className="grid grid-cols-12 gap-2.5 h-52">
-        {/* High Voltage Transmission Tower */}
-        <div className="col-span-3 bg-blue-900 border border-slate-300 rounded overflow-hidden">
-          <svg viewBox="0 0 140 200" className="w-full h-full" preserveAspectRatio="xMidYMid slice">
-            <defs>
-              <linearGradient id="hvSky" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#1e3a8a" />
-                <stop offset="100%" stopColor="#60a5fa" />
-              </linearGradient>
-            </defs>
-            <rect width="140" height="200" fill="url(#hvSky)" />
-            <polygon points="44,195 66,22 74,22 96,195" fill="none" stroke="#0f172a" strokeWidth="2.5" />
-            <line x1="20" y1="54" x2="120" y2="54" stroke="#0f172a" strokeWidth="2.5" />
-            <line x1="12" y1="86" x2="128" y2="86" stroke="#0f172a" strokeWidth="2.5" />
-            <line x1="24" y1="118" x2="116" y2="118" stroke="#0f172a" strokeWidth="2.5" />
-            <line x1="50" y1="150" x2="90" y2="120" stroke="#0f172a" strokeWidth="1.5" />
-            <line x1="90" y1="150" x2="50" y2="120" stroke="#0f172a" strokeWidth="1.5" />
-            <line x1="46" y1="185" x2="94" y2="152" stroke="#0f172a" strokeWidth="1.5" />
-            <line x1="94" y1="185" x2="46" y2="152" stroke="#0f172a" strokeWidth="1.5" />
-            <path d="M0,44 L22,58 M140,44 L118,58 M0,78 L14,90 M140,78 L126,90" stroke="#0f172a" strokeWidth="1.2" />
-          </svg>
+        <div className="col-span-3 bg-blue-950 border border-slate-300 rounded overflow-hidden">
+          <CoverPhotoSlot
+            src={transmissionTowerImg}
+            alt="High voltage steel lattice transmission tower"
+            fallbackTitle="Transmission Towers"
+            imgClassName="w-full h-full object-cover"
+          />
         </div>
 
-        {/* Area and Street Light Poles */}
-        <div className="col-span-4 bg-white border border-slate-300 rounded p-2 flex flex-col justify-between">
-          <div className="text-center leading-tight">
+        <div className="col-span-4 bg-white border border-slate-300 rounded p-2 flex flex-col justify-between overflow-hidden">
+          <div className="text-center leading-tight pb-1 border-b border-slate-100">
             <p className="text-[10px] font-serif font-bold tracking-wide text-slate-800">
               AREA AND STREET
             </p>
@@ -230,84 +287,108 @@ export function PrintCoverProductShowcase() {
               LIGHT POLES
             </p>
           </div>
-          <svg viewBox="0 0 180 140" className="w-full h-36">
-            {/* Pole 1 - Modern Arm */}
-            <rect x="14" y="20" width="5" height="112" fill="#334155" />
-            <rect x="14" y="16" width="28" height="6" rx="2" fill="#1e293b" />
-            <rect x="11" y="126" width="11" height="8" fill="#1e293b" />
-            {/* Pole 2 - Tapered */}
-            <rect x="52" y="26" width="5" height="106" fill="#475569" />
-            <path d="M44,26 L65,26 L60,18 L49,18 Z" fill="#1e293b" />
-            <rect x="49" y="126" width="11" height="8" fill="#1e293b" />
-            {/* Pole 3 - Classic Lantern */}
-            <rect x="86" y="34" width="6" height="98" fill="#1e293b" />
-            <polygon points="81,34 97,34 93,20 85,20" fill="#cbd5e1" stroke="#1e293b" strokeWidth="1.5" />
-            <polygon points="79,20 99,20 89,12" fill="#1e293b" />
-            <rect x="82" y="124" width="14" height="10" fill="#1e293b" />
-            {/* Pole 4 - Acorn Globe */}
-            <rect x="122" y="36" width="5.5" height="96" fill="#334155" />
-            <ellipse cx="124.7" cy="24" rx="8" ry="11" fill="#e2e8f0" stroke="#334155" strokeWidth="1.5" />
-            <rect x="119" y="125" width="11.5" height="9" fill="#334155" />
-            {/* Pole 5 */}
-            <rect x="156" y="32" width="5" height="100" fill="#1e293b" />
-            <path d="M148,32 L169,32 L164,20 L153,20 Z" fill="#e2e8f0" stroke="#1e293b" strokeWidth="1.5" />
-            <rect x="153" y="126" width="11" height="8" fill="#1e293b" />
-          </svg>
+          <div className="flex-1 min-h-0 flex items-center justify-center pt-1">
+            <CoverPhotoSlot
+              src={lightingPolesImg}
+              alt="Area and street light poles catalog"
+              fallbackTitle="Area & Street Light Poles"
+              imgClassName="w-full h-full object-contain"
+            />
+          </div>
         </div>
 
-        {/* Multi-Bay Switchgear Cabinets */}
-        <div className="col-span-5 bg-slate-100 border border-slate-300 rounded p-2 flex items-center justify-center">
-          <svg viewBox="0 0 240 160" className="w-full h-full">
-            {[0, 1, 2, 3].map((idx) => {
-              const x = 16 + idx * 52;
-              const y = 18 - idx * 3;
-              return (
-                <g key={idx}>
-                  {/* Cabinet Body */}
-                  <rect
-                    x={x}
-                    y={y}
-                    width="48"
-                    height={128 + idx * 2}
-                    fill="#e2e8f0"
-                    stroke="#64748b"
-                    strokeWidth="1.2"
-                  />
-                  {/* Upper compartment */}
-                  <rect
-                    x={x + 4}
-                    y={y + 6}
-                    width="40"
-                    height="36"
-                    fill="#f8fafc"
-                    stroke="#94a3b8"
-                    strokeWidth="0.9"
-                  />
-                  {/* Digital Meter */}
-                  <rect x={x + 12} y={y + 12} width="14" height="10" fill="#1e293b" />
-                  <circle cx={x + 34} cy={y + 15} r="2.2" fill="#dc2626" />
-                  <circle cx={x + 34} cy={y + 22} r="2.2" fill="#16a34a" />
-                  <circle cx={x + 34} cy={y + 29} r="2.2" fill="#eab308" />
-                  {/* Lower Door */}
-                  <rect
-                    x={x + 4}
-                    y={y + 46}
-                    width="40"
-                    height="68"
-                    fill="#f1f5f9"
-                    stroke="#94a3b8"
-                    strokeWidth="0.9"
-                  />
-                  {/* Handle */}
-                  <rect x={x + 8} y={y + 72} width="3" height="14" rx="1" fill="#334155" />
-                  {/* Plinth */}
-                  <rect x={x} y={y + 120 + idx * 2} width="48" height="10" fill="#334155" />
-                </g>
-              );
-            })}
-          </svg>
+        <div className="col-span-5 bg-slate-100 border border-slate-300 rounded overflow-hidden">
+          <CoverPhotoSlot
+            src={switchgearImg}
+            alt="Multi-bay industrial electrical switchgear panels"
+            fallbackTitle="Switchgear Panels"
+            imgClassName="w-full h-full object-cover"
+          />
         </div>
       </div>
+    </div>
+  );
+}
+
+interface PrintPaperModeToolbarControlsProps {
+  paperMode: PrintPaperMode;
+  onPaperModeChange: (mode: PrintPaperMode) => void;
+  topMm: number;
+  bottomMm: number;
+  onTopMmChange: (val: number) => void;
+  onBottomMmChange: (val: number) => void;
+}
+
+export function PrintPaperModeToolbarControls({
+  paperMode,
+  onPaperModeChange,
+  topMm,
+  bottomMm,
+  onTopMmChange,
+  onBottomMmChange,
+}: PrintPaperModeToolbarControlsProps) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="inline-flex items-center p-0.5 bg-slate-100 border border-slate-200 rounded-lg">
+        <button
+          type="button"
+          onClick={() => onPaperModeChange('colored')}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            paperMode === 'colored'
+              ? 'bg-[#1f2c78] text-white shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Palette className="w-3.5 h-3.5" />
+          <span>طباعة ملونة (بالترويسة)</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onPaperModeChange('preprinted')}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            paperMode === 'preprinted'
+              ? 'bg-amber-600 text-white shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Layers className="w-3.5 h-3.5" />
+          <span>ورق مطبوع مسبقاً</span>
+        </button>
+      </div>
+
+      {paperMode === 'preprinted' && (
+        <div className="inline-flex items-center gap-2 px-2.5 py-1 bg-amber-50 border border-amber-200 rounded-lg text-[11px] text-amber-900">
+          <label className="inline-flex items-center gap-1 whitespace-nowrap">
+            <span>فراغ علوي:</span>
+            <input
+              type="number"
+              min={10}
+              max={80}
+              value={topMm}
+              onChange={(e) =>
+                onTopMmChange(Math.min(80, Math.max(10, Number(e.target.value) || 34)))
+              }
+              className="w-12 px-1.5 py-0.5 bg-white border border-amber-300 rounded text-center font-mono text-[11px]"
+            />
+            <span>مم</span>
+          </label>
+          <span className="text-amber-300">|</span>
+          <label className="inline-flex items-center gap-1 whitespace-nowrap">
+            <span>فراغ سفلي:</span>
+            <input
+              type="number"
+              min={10}
+              max={60}
+              value={bottomMm}
+              onChange={(e) =>
+                onBottomMmChange(Math.min(60, Math.max(10, Number(e.target.value) || 22)))
+              }
+              className="w-12 px-1.5 py-0.5 bg-white border border-amber-300 rounded text-center font-mono text-[11px]"
+            />
+            <span>مم</span>
+          </label>
+        </div>
+      )}
     </div>
   );
 }
@@ -315,7 +396,7 @@ export function PrintCoverProductShowcase() {
 interface PrintSettingsModalProps {
   workspaceId: string;
   currentSettings?: PrintBrandingSettings;
-  onSaved: () => void;
+  onSaved: (saved: PrintBrandingSettings) => void;
   onClose: () => void;
 }
 
@@ -335,9 +416,10 @@ export function PrintSettingsModal({
     e.preventDefault();
     setSaving(true);
     setError(null);
+    const resolved = resolvePrintSettings(form);
     try {
-      await updateWorkspacePrintSettings(workspaceId, form);
-      onSaved();
+      await updateWorkspacePrintSettings(workspaceId, resolved);
+      onSaved(resolved);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر حفظ إعدادات الطباعة');
@@ -351,9 +433,9 @@ export function PrintSettingsModal({
       <div className="bg-white border border-slate-200 rounded-xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
-            <h3 className="text-base font-bold text-slate-900">تخصيص ترويسة ونماذج الطباعة</h3>
+            <h3 className="text-base font-bold text-slate-900">تخصيص الترويسة وإعدادات الورق</h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              تُطبق هذه البيانات على كافة عروض الأسعار وأوامر البيع المطبوعة في مساحة العمل.
+              تُطبق هذه البيانات على كافة عروض الأسعار وأوامر البيع ومحاضر الفحص المطبوعة.
             </p>
           </div>
           <button
@@ -369,6 +451,81 @@ export function PrintSettingsModal({
           {error && (
             <p className="text-rose-700 bg-rose-50 p-3 rounded-lg border border-rose-200">{error}</p>
           )}
+
+          {/* Pre-printed vs Colored Default Mode + Calibrated Margins */}
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-slate-900">وضع الطباعة الافتراضي وهوامش الورق المطبوع</span>
+              <div className="inline-flex items-center p-0.5 bg-white border border-slate-200 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, defaultPaperMode: 'colored' })}
+                  className={`px-3 py-1 rounded text-xs font-medium cursor-pointer ${
+                    form.defaultPaperMode !== 'preprinted'
+                      ? 'bg-[#1f2c78] text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  طباعة ملونة بترويسة الشركة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setForm({ ...form, defaultPaperMode: 'preprinted' })}
+                  className={`px-3 py-1 rounded text-xs font-medium cursor-pointer ${
+                    form.defaultPaperMode === 'preprinted'
+                      ? 'bg-amber-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  ورق مطبوع مسبقاً (بدون ترويسة)
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  الفراغ العلوي المحجوز للترويسة (مم)
+                </label>
+                <input
+                  type="number"
+                  min={10}
+                  max={80}
+                  value={form.preprintedTopMm ?? 34}
+                  onChange={(e) =>
+                    setForm({ ...form, preprintedTopMm: Number(e.target.value) || 34 })
+                  }
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  الفراغ السفلي المحجوز للتذييل (مم)
+                </label>
+                <input
+                  type="number"
+                  min={10}
+                  max={60}
+                  value={form.preprintedBottomMm ?? 22}
+                  onChange={(e) =>
+                    setForm({ ...form, preprintedBottomMm: Number(e.target.value) || 22 })
+                  }
+                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg font-mono"
+                />
+              </div>
+              <div className="flex items-end pb-2">
+                <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.showCoverShowcase !== false}
+                    onChange={(e) => setForm({ ...form, showCoverShowcase: e.target.checked })}
+                    className="rounded border-slate-300 text-blue-700"
+                  />
+                  <span>إظهار صور المنتجات بالغلاف</span>
+                </label>
+              </div>
+            </div>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -527,7 +684,7 @@ export function PrintSettingsModal({
               <button
                 type="submit"
                 disabled={saving}
-                className="px-5 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 cursor-pointer"
+                className="px-5 py-2 text-xs font-semibold text-white bg-[#1f2c78] rounded-lg hover:bg-[#192363] disabled:opacity-60 cursor-pointer"
               >
                 {saving ? 'جاري الحفظ...' : 'حفظ الإعدادات'}
               </button>

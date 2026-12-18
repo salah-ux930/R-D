@@ -4,12 +4,14 @@ import {
   DRAWING_STATUS_LABELS,
   formatMoney,
   type EngineeringDrawing,
+  type PrintPaperMode,
   type SalesOrder,
   type Workspace,
 } from '../types/erp';
 import {
   PrintFooter,
   PrintHeader,
+  PrintPaperModeToolbarControls,
   PrintSettingsModal,
   resolvePrintSettings,
 } from './PrintBrandChrome';
@@ -50,9 +52,14 @@ export function SalesOrderPrintModal({
     .map((it, idx) => ({ item: it, index: idx + 1 }))
     .filter(({ item }) => Boolean(item.technicalOffer));
 
+  const [paperMode, setPaperMode] = useState<PrintPaperMode>(brand.defaultPaperMode ?? 'colored');
+  const [topMm, setTopMm] = useState<number>(brand.preprintedTopMm ?? 34);
+  const [bottomMm, setBottomMm] = useState<number>(brand.preprintedBottomMm ?? 22);
   const [hidePrices, setHidePrices] = useState(true);
   const [includeTechOffers, setIncludeTechOffers] = useState(false);
   const [showBrandSettings, setShowBrandSettings] = useState(false);
+
+  const isColored = paperMode === 'colored';
 
   const orderDrawings = drawings.filter(
     (d) => d.salesOrderId === order.id || (Boolean(order.quotationId) && d.quotationId === order.quotationId)
@@ -65,11 +72,53 @@ export function SalesOrderPrintModal({
     >
       <div className="print-modal-card bg-slate-100 border border-slate-300 rounded-xl max-w-[230mm] w-full overflow-hidden shadow-2xl my-2">
         {/* Print Toolbar */}
-        <div className="no-print bg-white px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-10">
-          <div className="flex flex-wrap items-center gap-4 text-xs">
-            <span className="font-bold text-slate-900">
-              معاينة طباعة أمر البيع ({order.orderNumber})
-            </span>
+        <div className="no-print bg-white px-5 py-3 border-b border-slate-200 space-y-2.5 sticky top-0 z-10">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <span className="font-bold text-slate-900">
+                معاينة طباعة أمر البيع ({order.orderNumber})
+              </span>
+              <PrintPaperModeToolbarControls
+                paperMode={paperMode}
+                onPaperModeChange={setPaperMode}
+                topMm={topMm}
+                bottomMm={bottomMm}
+                onTopMmChange={setTopMm}
+                onBottomMmChange={setBottomMm}
+              />
+            </div>
+
+            <div className="flex items-center gap-2">
+              {canManagePrintSettings && workspace && (
+                <button
+                  type="button"
+                  onClick={() => setShowBrandSettings(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                  <span>تخصيص الترويسة والهوامش</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1f2c78] rounded-lg hover:bg-[#192363] cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>طباعة / حفظ PDF</span>
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
+                title="إغلاق"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 pt-1 border-t border-slate-100 text-xs">
             <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
               <input
                 type="checkbox"
@@ -91,265 +140,259 @@ export function SalesOrderPrintModal({
               </label>
             )}
           </div>
-
-          <div className="flex items-center gap-2">
-            {canManagePrintSettings && workspace && (
-              <button
-                type="button"
-                onClick={() => setShowBrandSettings(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 cursor-pointer"
-              >
-                <Settings2 className="w-3.5 h-3.5" />
-                <span>تخصيص الترويسة</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 cursor-pointer"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>طباعة / حفظ PDF</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="p-2 text-slate-500 hover:bg-slate-100 rounded-lg cursor-pointer"
-              title="إغلاق"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
         </div>
 
         {/* Pages Stack */}
         <div className="print-pages-stack p-5 flex flex-col items-center gap-6 bg-slate-200/70">
           {/* MAIN SALES ORDER SHEET (ME-TS-306.1) */}
           <section className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-6 flex flex-col justify-between shadow-sm">
-            <div className="relative">
-              {/* Decorative Top-Left Package & Checklist Emblem (matching Sales Order sheet) */}
-              <div className="w-32 h-24 absolute top-0 left-0 pointer-events-none select-none z-10">
-                <svg viewBox="0 0 140 110" className="w-full h-full">
-                  {/* Isometric Cardboard Box */}
-                  <polygon points="8,36 42,20 74,36 40,52" fill="#f5d08a" stroke="#d97706" strokeWidth="1" />
-                  <polygon points="8,36 40,52 40,94 8,78" fill="#eab364" />
-                  <polygon points="40,52 74,36 74,78 40,94" fill="#d99b43" />
-                  <polygon points="22,29 56,45 64,41 30,25" fill="#f43f5e" opacity="0.85" />
-                  {/* Checklist Clipboard */}
-                  <polygon points="52,28 96,10 104,88 60,104" fill="#475569" rx="3" />
-                  <polygon points="58,33 93,18 100,82 65,97" fill="#ffffff" />
-                  <rect x="64" y="38" width="9" height="9" fill="#22c55e" transform="skewY(-18)" />
-                  <line x1="77" y1="39" x2="92" y2="33" stroke="#94a3b8" strokeWidth="2.5" />
-                  <rect x="65" y="53" width="9" height="9" fill="#ef4444" transform="skewY(-18)" />
-                  <line x1="78" y1="53" x2="93" y2="47" stroke="#94a3b8" strokeWidth="2.5" />
-                  <rect x="66" y="68" width="9" height="9" fill="#3b82f6" transform="skewY(-18)" />
-                  <line x1="79" y1="68" x2="94" y2="62" stroke="#94a3b8" strokeWidth="2.5" />
-                  {/* Pen icon */}
-                  <rect x="92" y="10" width="28" height="24" rx="2" fill="none" stroke="#0f172a" strokeWidth="2.5" />
-                  <line x1="104" y1="24" x2="117" y2="11" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
-                </svg>
-              </div>
-
-              {/* Top Grid matching attached Sales Order sheet */}
-              <table className="w-full border-collapse border-2 border-slate-900 text-[12px]">
-                <tbody>
-                  {/* Top Revision & Date Row */}
-                  <tr>
-                    <td className="w-12 border-0" />
-                    <td className="w-44 border border-slate-900 px-2.5 py-1 text-center font-medium">
-                      {order.lastModificationNote || `أمر بيع (${order.projectName})`}
-                    </td>
-                    <td className="w-28 border border-slate-900 px-2 py-1 text-center font-mono font-semibold">
-                      {formatSlashDate(order.orderDate)}
-                    </td>
-                    <td className="border-0" />
-                  </tr>
-                  <tr>
-                    <td className="border-0" />
-                    <td className="border border-slate-900 px-2.5 py-1 text-center font-bold">
-                      التاريخ
-                    </td>
-                    <td className="border border-slate-900 px-2 py-1 text-center font-mono font-semibold">
-                      {formatSlashDate(order.orderDate)}
-                    </td>
-                    <td className="border-0" />
-                  </tr>
-
-                  {/* Grey Title Row: أمر بيع */}
-                  <tr>
-                    <td className="border-0" />
-                    <td className="bg-[#c9c9c9] border border-slate-900 px-3 py-1.5 text-center text-[18px] font-extrabold text-slate-900">
-                      أمر بيع
-                    </td>
-                    <td colSpan={2} className="border-0" />
-                  </tr>
-
-                  {/* Vertical 'البنود' + Main Headers */}
-                  <tr>
-                    <td
-                      rowSpan={order.items.length + 5}
-                      className="border border-slate-900 bg-white w-12 text-center align-middle font-extrabold text-[14px]"
-                    >
-                      البنود
-                    </td>
-                    <td className="border border-slate-900 px-2 py-1.5 text-center font-mono font-bold text-[13px]">
-                      (Rev.{order.currentVersion})
-                    </td>
-                    <td
-                      colSpan={2}
-                      className="bg-[#dfdfdf] border border-slate-900 px-3 py-1.5 text-center font-bold text-[14px]"
-                    >
-                      {order.lastModificationNote || order.projectName}
-                    </td>
-                  </tr>
-
-                  {/* Blue Banner: أمر البيع (حسب التسمية الجديدة) */}
-                  <tr className="bg-[#0000ff] text-white">
-                    <td className="border border-slate-900 px-2.5 py-2 text-center font-extrabold leading-snug text-[13px]">
-                      <div>أمر البيع</div>
-                      <div className="text-[11.5px]">(حسب التسمية الجديدة)</div>
-                    </td>
-                    <td
-                      colSpan={2}
-                      dir="ltr"
-                      className="border border-slate-900 px-4 py-2 text-center font-mono font-extrabold text-[22px] tracking-wide"
-                    >
-                      {order.orderNumber}
-                    </td>
-                  </tr>
-
-                  {/* Delivery Location */}
-                  <tr>
-                    <td className="border border-slate-900 px-2.5 py-1.5 text-center font-bold">
-                      مكان التسليم
-                    </td>
-                    <td colSpan={2} className="border border-slate-900 px-3 py-1.5 text-center font-bold">
-                      {order.deliveryLocation || `${order.customerName} — ${order.projectName}`}
-                    </td>
-                  </tr>
-
-                  {/* Red Delivery Date / Note Banner */}
-                  <tr>
-                    <td className="border border-slate-900 px-2.5 py-1.5 text-center font-bold">
-                      ميعاد التسليم
-                    </td>
-                    <td
-                      colSpan={2}
-                      className="bg-[#b91c1c] text-white border border-slate-900 px-3 py-1.5 text-center font-extrabold text-[13px]"
-                    >
-                      {order.deliveryNote ||
-                        (order.deliveryDate
-                          ? `موعد التسليم المستهدف (${formatSlashDate(order.deliveryDate)})`
-                          : 'حسب جدول التوريد المعتمد')}
-                    </td>
-                  </tr>
-
-                  {/* Items Sub-header */}
-                  <tr className="font-extrabold text-[13px]">
-                    <td className="border border-slate-900 py-1.5 px-2 text-center bg-slate-50">
-                      توصيف البند / الكود
-                    </td>
-                    <td className="border border-slate-900 py-1.5 px-2 text-center w-24 bg-slate-50">
-                      عدد
-                    </td>
-                    <td className="border border-slate-900 py-1.5 px-3 text-center bg-slate-50">
-                      {hidePrices
-                        ? 'الرسومات الهندسية وملاحظات التشغيل'
-                        : 'الأسعار والرسومات الهندسية'}
-                    </td>
-                  </tr>
-
-                  {/* Line Item Rows */}
-                  {order.items.map((it, idx) => {
-                    const itemDrawing = orderDrawings.find((d) => d.lineItemId === it.id);
-                    return (
-                      <tr key={it.id}>
-                        <td className="border border-slate-900 text-center font-mono font-extrabold text-[13px] py-2">
-                          {idx + 1}
-                        </td>
-                        <td className="border border-slate-900 p-0 align-middle">
-                          <div className="bg-[#f8d7da] px-2.5 py-2.5 text-center font-extrabold text-[12px] leading-snug text-slate-900">
-                            {it.description}
-                          </div>
-                          <div className="bg-black text-white px-2 py-1 text-center font-mono font-extrabold text-[12px] tracking-wider">
-                            {it.itemCode || it.id}
-                          </div>
-                        </td>
-                        <td className="border border-slate-900 px-2 py-2 text-center font-mono font-extrabold text-[15px] tabular-nums">
-                          <div>{formatNum(it.quantity)}</div>
-                          {it.unit && it.unit !== 'عدد' && it.unit !== 'وحدة' && (
-                            <div className="text-[10px] font-sans font-normal text-slate-600 mt-0.5">
-                              {it.unit}
-                            </div>
-                          )}
-                        </td>
-                        <td className="border border-slate-900 px-3 py-2 text-right align-top text-[11px] space-y-1">
-                          {!hidePrices && (
-                            <div className="flex items-center justify-between border-b border-slate-200 pb-1 font-mono font-bold text-slate-900 tabular-nums">
-                              <span>سعر: {formatMoney(it.unitPrice, order.currency)}</span>
-                              <span>إجمالي: {formatMoney(it.total, order.currency)}</span>
-                            </div>
-                          )}
-                          {itemDrawing ? (
-                            <div className="space-y-0.5">
-                              <p className="font-bold text-slate-900">
-                                رسم:{' '}
-                                <span className="font-mono text-blue-800">{itemDrawing.drawingCode}</span>{' '}
-                                ({itemDrawing.revision}) — {DRAWING_STATUS_LABELS[itemDrawing.status]}
-                              </p>
-                              <p className="text-slate-600">{itemDrawing.title}</p>
-                            </div>
-                          ) : (
-                            <p className="text-slate-400 text-[10.5px]">لا يوجد رسم هندسي مرتبط بعد</p>
-                          )}
-                          {it.technicalOffer && (
-                            <p className="text-[10.5px] font-semibold text-indigo-800">
-                              ✓ مرفق مواصفة وعرض فني تفصيلي
-                            </p>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-
-              {!hidePrices && (
-                <div className="mt-3 border border-slate-900 bg-slate-50 px-4 py-2 flex items-center justify-between text-[12px] font-bold font-mono tabular-nums">
-                  <span>الإجمالي قبل الضريبة: {formatMoney(order.subtotal, order.currency)}</span>
-                  <span>الضريبة ({order.taxRate}%)</span>
-                  <span className="text-blue-900">
-                    الإجمالي النهائي: {formatMoney(order.totalAmount, order.currency)}
-                  </span>
-                </div>
+            <div>
+              {paperMode === 'preprinted' && (
+                <PrintHeader settings={brand} paperMode="preprinted" topMm={topMm} />
               )}
 
-              {/* Bottom Form Box matching ME-TS-306.1 Issue No.1 */}
-              <table className="w-full border-collapse border-2 border-slate-900 mt-4 text-[11.5px]">
-                <tbody>
-                  <tr>
-                    <td className="border border-slate-900 px-3 py-2 text-right space-y-1">
-                      <p>
-                        <strong>العميل:</strong> {order.customerName} ({order.customerCode}) ·{' '}
-                        <strong>المشروع:</strong> {order.projectName}
-                      </p>
-                      <p>
-                        <strong>عناية:</strong> {order.attentionTo} · <strong>المبيعات:</strong>{' '}
-                        {order.salesRepName}
-                        {order.notes ? ` · ملاحظات: ${order.notes}` : ''}
-                      </p>
-                    </td>
-                    <td
-                      dir="ltr"
-                      className="w-36 border border-slate-900 px-3 py-2 text-center font-mono font-extrabold leading-tight"
-                    >
-                      <div>{brand.salesOrderFormCode}</div>
-                      <div>{brand.salesOrderIssueNo}</div>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+              <div className="relative">
+                {/* Decorative Top-Left Package & Checklist Emblem (matching Sales Order sheet) */}
+                <div className="w-28 h-20 absolute top-0 left-0 pointer-events-none select-none z-10">
+                  <svg viewBox="0 0 140 110" className="w-full h-full">
+                    <polygon points="8,36 42,20 74,36 40,52" fill="#f5d08a" stroke="#d97706" strokeWidth="1" />
+                    <polygon points="8,36 40,52 40,94 8,78" fill="#eab364" />
+                    <polygon points="40,52 74,36 74,78 40,94" fill="#d99b43" />
+                    <polygon points="22,29 56,45 64,41 30,25" fill="#f43f5e" opacity="0.85" />
+                    <polygon points="52,28 96,10 104,88 60,104" fill="#475569" rx="3" />
+                    <polygon points="58,33 93,18 100,82 65,97" fill="#ffffff" />
+                    <rect x="64" y="38" width="9" height="9" fill="#22c55e" transform="skewY(-18)" />
+                    <line x1="77" y1="39" x2="92" y2="33" stroke="#94a3b8" strokeWidth="2.5" />
+                    <rect x="65" y="53" width="9" height="9" fill="#ef4444" transform="skewY(-18)" />
+                    <line x1="78" y1="53" x2="93" y2="47" stroke="#94a3b8" strokeWidth="2.5" />
+                    <rect x="66" y="68" width="9" height="9" fill="#3b82f6" transform="skewY(-18)" />
+                    <line x1="79" y1="68" x2="94" y2="62" stroke="#94a3b8" strokeWidth="2.5" />
+                    <rect x="92" y="10" width="28" height="24" rx="2" fill="none" stroke="#0f172a" strokeWidth="2.5" />
+                    <line x1="104" y1="24" x2="117" y2="11" stroke="#0f172a" strokeWidth="4" strokeLinecap="round" />
+                  </svg>
+                </div>
+
+                {/* Top Grid matching Sales Order sheet */}
+                <table className="w-full border-collapse border-2 border-slate-900 text-[12px]">
+                  <tbody>
+                    {/* Top Revision & Date Row */}
+                    <tr>
+                      <td className="w-12 border-0" />
+                      <td className="w-44 border border-slate-900 px-2.5 py-1 text-center font-medium">
+                        {order.lastModificationNote || `أمر بيع (${order.projectName})`}
+                      </td>
+                      <td className="w-28 border border-slate-900 px-2 py-1 text-center font-mono font-semibold tabular-nums">
+                        {formatSlashDate(order.orderDate)}
+                      </td>
+                      <td className="border-0" />
+                    </tr>
+                    <tr>
+                      <td className="border-0" />
+                      <td className="border border-slate-900 px-2.5 py-1 text-center font-bold">
+                        التاريخ
+                      </td>
+                      <td className="border border-slate-900 px-2 py-1 text-center font-mono font-semibold tabular-nums">
+                        {formatSlashDate(order.orderDate)}
+                      </td>
+                      <td className="border-0" />
+                    </tr>
+
+                    {/* Title Row: أمر بيع */}
+                    <tr>
+                      <td className="border-0" />
+                      <td
+                        className={`border border-slate-900 px-3 py-1.5 text-center text-[18px] font-extrabold ${
+                          isColored ? 'bg-[#e6e1d5] text-[#1f2c78]' : 'bg-slate-100 text-slate-900'
+                        }`}
+                      >
+                        أمر بيع
+                      </td>
+                      <td colSpan={2} className="border-0" />
+                    </tr>
+
+                    {/* Vertical 'البنود' + Main Headers */}
+                    <tr>
+                      <td
+                        rowSpan={order.items.length + 5}
+                        className="border border-slate-900 bg-white w-12 text-center align-middle font-extrabold text-[14px]"
+                      >
+                        البنود
+                      </td>
+                      <td className="border border-slate-900 px-2 py-1.5 text-center font-mono font-bold text-[13px]">
+                        (Rev.{order.currentVersion})
+                      </td>
+                      <td
+                        colSpan={2}
+                        className={`border border-slate-900 px-3 py-1.5 text-center font-bold text-[14px] ${
+                          isColored ? 'bg-[#f3f0ea]' : 'bg-slate-100'
+                        }`}
+                      >
+                        {order.lastModificationNote || order.projectName}
+                      </td>
+                    </tr>
+
+                    {/* Blue Banner: أمر البيع (حسب التسمية الجديدة) */}
+                    <tr className={isColored ? 'bg-[#1f2c78] text-white' : 'bg-slate-100 text-slate-900'}>
+                      <td className="border border-slate-900 px-2.5 py-2 text-center font-extrabold leading-snug text-[13px]">
+                        <div>أمر البيع</div>
+                        <div className="text-[11.5px]">(حسب التسمية الجديدة)</div>
+                      </td>
+                      <td
+                        colSpan={2}
+                        dir="ltr"
+                        className="border border-slate-900 px-4 py-2 text-center font-mono font-extrabold text-[22px] tracking-wide"
+                      >
+                        {order.orderNumber}
+                      </td>
+                    </tr>
+
+                    {/* Delivery Location */}
+                    <tr>
+                      <td className="border border-slate-900 px-2.5 py-1.5 text-center font-bold">
+                        مكان التسليم
+                      </td>
+                      <td colSpan={2} className="border border-slate-900 px-3 py-1.5 text-center font-bold">
+                        {order.deliveryLocation || `${order.customerName} — ${order.projectName}`}
+                      </td>
+                    </tr>
+
+                    {/* Red Delivery Date / Note Banner */}
+                    <tr>
+                      <td className="border border-slate-900 px-2.5 py-1.5 text-center font-bold">
+                        ميعاد التسليم
+                      </td>
+                      <td
+                        colSpan={2}
+                        className={`border border-slate-900 px-3 py-1.5 text-center font-extrabold text-[13px] ${
+                          isColored ? 'bg-[#c81e1e] text-white' : 'bg-slate-100 text-slate-900'
+                        }`}
+                      >
+                        {order.deliveryNote ||
+                          (order.deliveryDate
+                            ? `موعد التسليم المستهدف (${formatSlashDate(order.deliveryDate)})`
+                            : 'حسب جدول التوريد المعتمد')}
+                      </td>
+                    </tr>
+
+                    {/* Items Sub-header */}
+                    <tr className="font-extrabold text-[13px]">
+                      <td className="border border-slate-900 py-1.5 px-2 text-center bg-slate-50">
+                        توصيف البند / الكود
+                      </td>
+                      <td className="border border-slate-900 py-1.5 px-2 text-center w-24 bg-slate-50">
+                        عدد
+                      </td>
+                      <td className="border border-slate-900 py-1.5 px-3 text-center bg-slate-50">
+                        {hidePrices
+                          ? 'الرسومات الهندسية وملاحظات التشغيل'
+                          : 'الأسعار والرسومات الهندسية'}
+                      </td>
+                    </tr>
+
+                    {/* Line Item Rows */}
+                    {order.items.map((it, idx) => {
+                      const itemDrawing = orderDrawings.find((d) => d.lineItemId === it.id);
+                      return (
+                        <tr key={it.id}>
+                          <td className="border border-slate-900 text-center font-mono font-extrabold text-[13px] py-2">
+                            {idx + 1}
+                          </td>
+                          <td className="border border-slate-900 p-0 align-middle">
+                            <div
+                              className={`px-2.5 py-2 text-center font-extrabold text-[12px] leading-snug text-slate-900 ${
+                                isColored ? 'bg-[#f8d7da]' : 'bg-slate-50'
+                              }`}
+                            >
+                              {it.description}
+                            </div>
+                            <div
+                              className={`px-2 py-1 text-center font-mono font-extrabold text-[12px] tracking-wider ${
+                                isColored ? 'bg-slate-900 text-white' : 'bg-slate-200 text-slate-900 border-t border-slate-900'
+                              }`}
+                            >
+                              {it.itemCode || it.id}
+                            </div>
+                          </td>
+                          <td className="border border-slate-900 px-2 py-2 text-center font-mono font-extrabold text-[15px] tabular-nums">
+                            <div>{formatNum(it.quantity)}</div>
+                            {it.unit && it.unit !== 'عدد' && it.unit !== 'وحدة' && (
+                              <div className="text-[10px] font-sans font-normal text-slate-600 mt-0.5">
+                                {it.unit}
+                              </div>
+                            )}
+                          </td>
+                          <td className="border border-slate-900 px-3 py-2 text-right align-top text-[11px] space-y-1">
+                            {!hidePrices && (
+                              <div className="flex items-center justify-between border-b border-slate-200 pb-1 font-mono font-bold text-slate-900 tabular-nums">
+                                <span>سعر: {formatMoney(it.unitPrice, order.currency)}</span>
+                                <span>إجمالي: {formatMoney(it.total, order.currency)}</span>
+                              </div>
+                            )}
+                            {itemDrawing ? (
+                              <div className="space-y-0.5">
+                                <p className="font-bold text-slate-900">
+                                  رسم:{' '}
+                                  <span className="font-mono text-blue-800">{itemDrawing.drawingCode}</span>{' '}
+                                  ({itemDrawing.revision}) — {DRAWING_STATUS_LABELS[itemDrawing.status]}
+                                </p>
+                                <p className="text-slate-600">{itemDrawing.title}</p>
+                              </div>
+                            ) : (
+                              <p className="text-slate-400 text-[10.5px]">لا يوجد رسم هندسي مرتبط بعد</p>
+                            )}
+                            {it.technicalOffer && (
+                              <p className="text-[10.5px] font-semibold text-indigo-800">
+                                ✓ مرفق مواصفة وعرض فني تفصيلي
+                              </p>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+
+                {!hidePrices && (
+                  <div className="mt-3 border border-slate-900 bg-slate-50 px-4 py-2 flex items-center justify-between text-[12px] font-bold font-mono tabular-nums">
+                    <span>الإجمالي قبل الضريبة: {formatMoney(order.subtotal, order.currency)}</span>
+                    <span>الضريبة ({order.taxRate}%)</span>
+                    <span className="text-[#1f2c78]">
+                      الإجمالي النهائي: {formatMoney(order.totalAmount, order.currency)}
+                    </span>
+                  </div>
+                )}
+
+                {/* Bottom Form Box matching ME-TS-306.1 Issue No.1 */}
+                <table className="w-full border-collapse border-2 border-slate-900 mt-4 text-[11.5px]">
+                  <tbody>
+                    <tr>
+                      <td className="border border-slate-900 px-3 py-2 text-right space-y-1">
+                        <p>
+                          <strong>العميل:</strong> {order.customerName} ({order.customerCode}) ·{' '}
+                          <strong>المشروع:</strong> {order.projectName}
+                        </p>
+                        <p>
+                          <strong>عناية:</strong> {order.attentionTo} · <strong>المبيعات:</strong>{' '}
+                          {order.salesRepName}
+                          {order.notes ? ` · ملاحظات: ${order.notes}` : ''}
+                        </p>
+                      </td>
+                      <td
+                        dir="ltr"
+                        className="w-36 border border-slate-900 px-3 py-2 text-center font-mono font-extrabold leading-tight"
+                      >
+                        <div>{brand.salesOrderFormCode}</div>
+                        <div>{brand.salesOrderIssueNo}</div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
             </div>
+
+            {paperMode === 'preprinted' && (
+              <PrintFooter settings={brand} paperMode="preprinted" bottomMm={bottomMm} />
+            )}
           </section>
 
           {/* OPTIONAL ATTACHED TECHNICAL OFFER PAGES */}
@@ -360,32 +403,40 @@ export function SalesOrderPrintModal({
               return (
                 <section
                   key={item.id}
-                  className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-7 flex flex-col justify-between shadow-sm"
+                  className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-6 flex flex-col justify-between shadow-sm"
                 >
                   <div>
-                    <PrintHeader settings={brand} />
+                    <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
                     <h2
                       dir="ltr"
-                      className="text-center text-[18px] font-extrabold text-slate-900 underline underline-offset-4 mt-2 mb-4"
+                      className={`text-center text-[18px] font-extrabold underline underline-offset-4 mt-1.5 mb-3 ${
+                        isColored
+                          ? 'text-[#1f2c78] decoration-[#eab308]'
+                          : 'text-slate-900 decoration-slate-900'
+                      }`}
                     >
                       Technical offer — {order.orderNumber}
                     </h2>
 
                     <table dir="ltr" className="w-full border-collapse border-2 border-slate-900 text-[12px]">
                       <thead>
-                        <tr className="bg-[#f3f0ea] font-bold">
+                        <tr
+                          className={`font-bold ${
+                            isColored ? 'bg-[#1f2c78] text-white' : 'bg-slate-100 text-slate-900'
+                          }`}
+                        >
                           <th className="border border-slate-900 py-1.5 px-2 w-14 text-center">Item</th>
                           <th dir="rtl" className="border border-slate-900 py-1.5 px-3 text-center">
                             {item.description} {item.itemCode ? `(${item.itemCode})` : ''}
                           </th>
                           <th className="border border-slate-900 py-1.5 px-2 w-24 text-center">QTY</th>
-                          <th className="border border-slate-900 py-1.5 px-2 w-24 text-center font-mono">
+                          <th className="border border-slate-900 py-1.5 px-2 w-24 text-center font-mono tabular-nums">
                             {formatNum(item.quantity)}
                           </th>
                         </tr>
                       </thead>
                       <tbody>
-                        <tr className="font-bold">
+                        <tr className={`font-bold ${isColored ? 'bg-[#f3f0ea]' : 'bg-white'}`}>
                           <td className="border border-slate-900 py-1 px-2 text-center font-mono">{index}</td>
                           <td className="border border-slate-900 py-1 px-2 text-center">{offer.leftTitle}</td>
                           <td colSpan={2} className="border border-slate-900 py-1 px-2 text-center">
@@ -400,7 +451,9 @@ export function SalesOrderPrintModal({
                               {rIdx === 0 && (
                                 <td
                                   rowSpan={maxSpecs}
-                                  className="border border-slate-900 p-1 text-center align-middle font-bold"
+                                  className={`border border-slate-900 p-1 text-center align-middle font-bold ${
+                                    isColored ? 'bg-[#faf8f5]' : 'bg-white'
+                                  }`}
                                 >
                                   <div
                                     dir="rtl"
@@ -424,7 +477,11 @@ export function SalesOrderPrintModal({
                             </tr>
                           );
                         })}
-                        <tr className="bg-[#e6e1d5] font-bold text-[11.5px]">
+                        <tr
+                          className={`font-bold text-[11.5px] ${
+                            isColored ? 'bg-[#e6e1d5] text-slate-900' : 'bg-slate-100 text-slate-900'
+                          }`}
+                        >
                           <th className="border border-slate-900 py-1.5 px-2 text-center">QTY</th>
                           <th className="border border-slate-900 py-1.5 px-2 text-center">DESCRIPTION</th>
                           <th className="border border-slate-900 py-1.5 px-2 text-center">TYPE</th>
@@ -433,7 +490,13 @@ export function SalesOrderPrintModal({
                         {offer.bomRows.map((bRow, bIdx) => (
                           <tr
                             key={bIdx}
-                            className={`text-[11px] ${bRow.isHeader ? 'bg-[#efeae4] font-extrabold' : 'bg-white'}`}
+                            className={`text-[11px] ${
+                              bRow.isHeader
+                                ? isColored
+                                  ? 'bg-[#efeae4] font-extrabold text-[#1f2c78]'
+                                  : 'bg-slate-100 font-extrabold text-slate-900'
+                                : 'bg-white'
+                            }`}
                           >
                             <td className="border border-slate-900 py-1 px-2 text-center font-mono">
                               {bRow.isHeader ? '' : bRow.qty}
@@ -452,7 +515,7 @@ export function SalesOrderPrintModal({
                       </tbody>
                     </table>
                   </div>
-                  <PrintFooter settings={brand} />
+                  <PrintFooter settings={brand} paperMode={paperMode} bottomMm={bottomMm} />
                 </section>
               );
             })}
@@ -463,7 +526,12 @@ export function SalesOrderPrintModal({
         <PrintSettingsModal
           workspaceId={workspace.id}
           currentSettings={workspace.printSettings}
-          onSaved={() => onNotify('تم تحديث بيانات الترويسة ونماذج الطباعة')}
+          onSaved={(saved) => {
+            setPaperMode(saved.defaultPaperMode ?? 'colored');
+            setTopMm(saved.preprintedTopMm ?? 34);
+            setBottomMm(saved.preprintedBottomMm ?? 22);
+            onNotify('تم تحديث بيانات الترويسة وإعدادات الورق');
+          }}
           onClose={() => setShowBrandSettings(false)}
         />
       )}

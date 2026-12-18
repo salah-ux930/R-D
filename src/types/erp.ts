@@ -157,6 +157,8 @@ export function formatLoginHandle(email?: string | null, username?: string | nul
   return email;
 }
 
+export type PrintPaperMode = 'colored' | 'preprinted';
+
 export interface PrintBrandingSettings {
   companyNameAr: string;
   companySubtitleAr: string;
@@ -171,6 +173,10 @@ export interface PrintBrandingSettings {
   salesOrderFormCode: string;
   salesOrderIssueNo: string;
   stampLabel: string;
+  defaultPaperMode?: PrintPaperMode;
+  preprintedTopMm?: number;
+  preprintedBottomMm?: number;
+  showCoverShowcase?: boolean;
 }
 
 export const DEFAULT_PRINT_SETTINGS: PrintBrandingSettings = {
@@ -187,6 +193,10 @@ export const DEFAULT_PRINT_SETTINGS: PrintBrandingSettings = {
   salesOrderFormCode: 'ME-TS-306.1',
   salesOrderIssueNo: 'Issue No.1',
   stampLabel: 'شركة ميريكو أليكتريك',
+  defaultPaperMode: 'colored',
+  preprintedTopMm: 34,
+  preprintedBottomMm: 22,
+  showCoverShowcase: true,
 };
 
 export const DEFAULT_QUOTATION_TERMS: string[] = [
