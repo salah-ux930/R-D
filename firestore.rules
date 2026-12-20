@@ -17,8 +17,8 @@ service cloud.firestore {
 
     function isEmailVerified() {
       return request.auth != null && (
-        request.auth.token.firebase.sign_in_provider == 'password' ||
-        request.auth.token.email_verified == true
+        request.auth.token.email_verified == true ||
+        ('firebase' in request.auth.token && request.auth.token.firebase.sign_in_provider == 'password')
       );
     }
 
@@ -55,8 +55,8 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && isEmailVerified() && (
-        request.auth.token.email == 's01279424716@gmail.com' ||
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true && request.auth.token.email == 's01279424716@gmail.com') ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }

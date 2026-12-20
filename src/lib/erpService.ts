@@ -1744,23 +1744,30 @@ export async function createOrderRevision(
   }
 ): Promise<void> {
   const actor = actorInfo(user);
-  const nextVersion = order.currentVersion + 1;
+  const nextVersion = Math.min(1000, Math.max(1, Math.round(Number(order.currentVersion) || 1)) + 1);
   const items = sanitizeLineItems(input.items);
   const subtotal = Number(items.reduce((s, it) => s + it.total, 0).toFixed(2));
   const taxRate = Math.min(100, Math.max(0, Number(input.taxRate) || 0));
   const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
-  const remainingAmount = Number((totalAmount - order.paidAmount).toFixed(2));
+  const paidAmount = Math.max(0, Number(order.paidAmount) || 0);
+  const remainingAmount = Number((totalAmount - paidAmount).toFixed(2));
+  const rawDeliveryDate = clampStr(input.deliveryDate, 10);
+  const deliveryDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDeliveryDate) ? rawDeliveryDate : '';
   const path = `workspaces/${workspaceId}/salesOrders/${order.id}`;
+  const revId = makeId('orev');
+  const revPath = `workspaces/${workspaceId}/salesOrders/${order.id}/revisions/${revId}`;
+  let currentPath = path;
+  let currentOp: OperationType = OperationType.UPDATE;
 
   try {
     await updateDoc(doc(db, path), {
       currentVersion: nextVersion,
       projectId: clampStr(input.projectId, 128),
-      projectName: clampStr(input.projectName, 180),
-      attentionTo: clampStr(input.attentionTo, 120),
-      salesRepName: clampStr(input.salesRepName, 120),
+      projectName: clampStr(input.projectName, 180) || clampStr(order.projectName, 180) || 'مشروع',
+      attentionTo: clampStr(input.attentionTo, 120) || clampStr(order.attentionTo, 120) || '—',
+      salesRepName: clampStr(input.salesRepName, 120) || clampStr(order.salesRepName, 120) || actor.name,
       currency: input.currency,
-      deliveryDate: clampStr(input.deliveryDate, 10),
+      deliveryDate,
       deliveryLocation: clampStr(input.deliveryLocation, 180),
       deliveryNote: clampStr(input.deliveryNote, 240),
       items,
@@ -1773,23 +1780,22 @@ export async function createOrderRevision(
       updatedAt: serverTimestamp(),
     });
 
-    await setDoc(
-      doc(db, 'workspaces', workspaceId, 'salesOrders', order.id, 'revisions', makeId('orev')),
-      {
-        workspaceId,
-        orderId: order.id,
-        versionNumber: nextVersion,
-        changeNote: clampStr(input.changeNote || `تعديل الإصدار رقم ${nextVersion}`, 500),
-        items,
-        subtotal,
-        taxRate,
-        totalAmount,
-        editedBy: actor.uid,
-        editedByName: actor.name,
-        editedByEmail: actor.email,
-        createdAt: serverTimestamp(),
-      }
-    );
+    currentPath = revPath;
+    currentOp = OperationType.CREATE;
+    await setDoc(doc(db, revPath), {
+      workspaceId,
+      orderId: order.id,
+      versionNumber: nextVersion,
+      changeNote: clampStr(input.changeNote || `تعديل الإصدار رقم ${nextVersion}`, 500),
+      items,
+      subtotal,
+      taxRate,
+      totalAmount,
+      editedBy: actor.uid,
+      editedByName: actor.name,
+      editedByEmail: actor.email,
+      createdAt: serverTimestamp(),
+    });
 
     await syncCustomerBalance(workspaceId, order.customerId);
     await recordActivityLog(workspaceId, user, {
@@ -1800,7 +1806,7 @@ export async function createOrderRevision(
       details: `${clampStr(input.changeNote, 220)} · الإجمالي ${totalAmount} ${input.currency}`,
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleFirestoreError(error, currentOp, currentPath);
   }
 }
 
@@ -1812,10 +1818,11 @@ export async function moveOrderStage(
   orderNumber?: string
 ): Promise<void> {
   const path = `workspaces/${workspaceId}/salesOrders/${orderId}`;
+  const stageName = clampStr(stage.name, 80) || stage.id;
   try {
     await updateDoc(doc(db, path), {
       stageId: stage.id,
-      stageName: clampStr(stage.name, 80),
+      stageName,
       updatedAt: serverTimestamp(),
     });
     await recordActivityLog(workspaceId, actorUser, {
@@ -1823,7 +1830,7 @@ export async function moveOrderStage(
       entityId: orderId,
       entityLabel: orderNumber || orderId,
       action: 'نقل مرحلة أمر البيع',
-      details: `المرحلة الجديدة: ${stage.name}`,
+      details: `المرحلة الجديدة: ${stageName}`,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);

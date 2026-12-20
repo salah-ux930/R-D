@@ -36,6 +36,13 @@ function mapAuthError(err: unknown): string {
   if (code === 'auth/popup-closed-by-user') {
     return 'تم إغلاق نافذة تسجيل الدخول قبل إتمام العملية.';
   }
+  if (code === 'auth/popup-blocked') {
+    return 'تم حظر نافذة تسجيل الدخول المنبثقة من المتصفح. يرجى السماح بالنوافذ المنبثقة لهذا الموقع ثم إعادة المحاولة.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    return `نطاق هذا المتصفح (${host}) غير مضاف بعد في قائمة النطاقات المصرح بها داخل Firebase Console (Authentication → Settings → Authorized domains). يرجى إضافته لتفعيل دخول Google، أو تسجيل الدخول باسم المستخدم وكلمة المرور مؤقتاً.`;
+  }
   return err instanceof Error ? err.message : 'تعذر تسجيل الدخول. يرجى المحاولة مرة أخرى.';
 }
 

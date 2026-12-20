@@ -417,7 +417,14 @@ export function SalesOrdersView({
       }
       setShowEditor(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر حفظ أمر البيع');
+      const msg = err instanceof Error ? err.message : 'تعذر حفظ أمر البيع';
+      if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+        setError(
+          'تعذر حفظ أمر البيع بسبب عدم توفر صلاحية «إنشاء وتعديل أوامر البيع» لحسابك في قاعدة البيانات أو عدم تطابق بيانات الحقول. يرجى مراجعة مدير النظام للتأكد من تفعيل الصلاحية ثم إعادة المحاولة.'
+        );
+      } else {
+        setError(msg);
+      }
     } finally {
       setSaving(false);
     }
@@ -427,8 +434,17 @@ export function SalesOrdersView({
     const st = sortedStages.find((s) => s.id === targetStageId);
     const ord = orders.find((o) => o.id === orderId);
     if (!st) return;
-    await moveOrderStage(workspaceId, orderId, st, user, ord?.orderNumber);
-    onNotify(`تم نقل أمر البيع إلى مرحلة: ${st.name}`);
+    try {
+      await moveOrderStage(workspaceId, orderId, st, user, ord?.orderNumber);
+      onNotify(`تم نقل أمر البيع إلى مرحلة: ${st.name}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+        onNotify('ليست لديك صلاحية نقل مرحلة أمر البيع في قاعدة البيانات. يرجى مراجعة مدير النظام.');
+      } else {
+        onNotify('تعذر تحديث مرحلة أمر البيع. يرجى المحاولة مرة أخرى.');
+      }
+    }
   };
 
   const handleOpenOrderDetail = async (o: SalesOrder) => {

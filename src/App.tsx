@@ -153,7 +153,7 @@ function AppShell() {
   const wsOwnerId = workspace?.ownerId;
   const uid = user?.uid;
   const userEmail = user?.email || '';
-  const liveMemberDoc = uid ? members.find((m) => m.uid === uid) : undefined;
+  const liveMemberDoc = uid ? members.find((m) => m.id === uid || m.uid === uid) : undefined;
   const effectiveMember: WorkspaceMember | null =
     membersSynced && uid && wsOwnerId && uid !== wsOwnerId && !liveMemberDoc
       ? member
