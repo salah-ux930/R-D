@@ -12,6 +12,7 @@ import {
   PrintPaperModeToolbarControls,
   PrintSettingsModal,
   PrintStamp,
+  PrintWatermark,
   resolvePrintSettings,
 } from './PrintBrandChrome';
 
@@ -39,8 +40,9 @@ export function InspectionPrintModal({
 }: InspectionPrintModalProps) {
   const brand = resolvePrintSettings(workspace?.printSettings);
   const [paperMode, setPaperMode] = useState<PrintPaperMode>(brand.defaultPaperMode ?? 'colored');
-  const [topMm, setTopMm] = useState<number>(brand.preprintedTopMm ?? 34);
-  const [bottomMm, setBottomMm] = useState<number>(brand.preprintedBottomMm ?? 22);
+  const [topMm, setTopMm] = useState<number>(brand.preprintedTopMm ?? 38);
+  const [bottomMm, setBottomMm] = useState<number>(brand.preprintedBottomMm ?? 35);
+  const [includeStamp, setIncludeStamp] = useState(true);
   const [showBrandSettings, setShowBrandSettings] = useState(false);
 
   const isColored = paperMode === 'colored';
@@ -71,7 +73,7 @@ export function InspectionPrintModal({
               معاينة طباعة محضر الفحص ({report.reportNumber})
             </span>
             <span className="text-slate-400">·</span>
-            <span className="font-mono text-[#1f2c78] font-semibold">V{report.currentVersion}</span>
+            <span className="font-mono text-[#2d3194] font-semibold">V{report.currentVersion}</span>
             <PrintPaperModeToolbarControls
               paperMode={paperMode}
               onPaperModeChange={setPaperMode}
@@ -93,10 +95,19 @@ export function InspectionPrintModal({
                 <span>تخصيص الترويسة والهوامش</span>
               </button>
             )}
+            <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={includeStamp}
+                onChange={(e) => setIncludeStamp(e.target.checked)}
+                className="rounded border-slate-300 text-blue-700"
+              />
+              <span>إظهار الختم</span>
+            </label>
             <button
               type="button"
               onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1f2c78] rounded-lg hover:bg-[#192363] cursor-pointer whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#2d3194] rounded-lg hover:bg-[#23277a] cursor-pointer whitespace-nowrap shrink-0"
             >
               <Printer className="w-3.5 h-3.5" />
               <span>طباعة / حفظ PDF</span>
@@ -113,22 +124,23 @@ export function InspectionPrintModal({
         </div>
 
         <div className="print-pages-stack p-5 flex flex-col items-center gap-6 bg-slate-200/70">
-          <section className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-6 flex flex-col justify-between shadow-sm">
-            <div className="space-y-4">
-              <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
+          <section className="print-page relative w-full max-w-[210mm] min-h-[296mm] bg-white border border-slate-300 flex flex-col justify-between shadow-sm overflow-hidden">
+            <PrintWatermark paperMode={paperMode} />
+            <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
 
+            <div className="relative z-10 flex-1 px-7 py-3 space-y-4">
               {/* Title + Form Code Strip */}
               <div
                 className={`flex items-center justify-between border-2 px-4 py-2.5 ${
                   isColored
-                    ? 'border-[#1f2c78] bg-[#f3f0ea]'
+                    ? 'border-[#2d3194] bg-[#f3f0ea]/90'
                     : 'border-slate-900 bg-slate-50'
                 }`}
               >
                 <div>
                   <h1
                     className={`text-[18px] font-extrabold ${
-                      isColored ? 'text-[#1f2c78]' : 'text-slate-900'
+                      isColored ? 'text-[#2d3194]' : 'text-slate-900'
                     }`}
                   >
                     محضر فحص واختبار واستلام فني
@@ -168,7 +180,7 @@ export function InspectionPrintModal({
                     >
                       رقم أمر البيع
                     </td>
-                    <td className="w-40 border border-slate-800 px-3 py-1.5 font-mono font-bold text-[#1f2c78]">
+                    <td className="w-40 border border-slate-800 px-3 py-1.5 font-mono font-bold text-[#2d3194]">
                       {report.orderNumber}
                     </td>
                   </tr>
@@ -230,7 +242,7 @@ export function InspectionPrintModal({
                 <thead>
                   <tr
                     className={`font-bold ${
-                      isColored ? 'bg-[#1f2c78] text-white' : 'bg-slate-100 text-slate-900'
+                      isColored ? 'bg-[#2d3194] text-white' : 'bg-slate-100 text-slate-900'
                     }`}
                   >
                     <th className="border border-slate-800 py-2 px-2 w-10 text-center">م</th>
@@ -321,8 +333,12 @@ export function InspectionPrintModal({
                     الاسم والتوقيع: ......................
                   </div>
                 </div>
-                <div className="border border-slate-400 p-3 min-h-[88px] flex flex-col items-center justify-center text-center">
-                  <PrintStamp settings={brand} paperMode={paperMode} />
+                <div className="border border-slate-400 p-2 min-h-[88px] flex flex-col items-center justify-center text-center">
+                  {includeStamp ? (
+                    <PrintStamp settings={brand} paperMode={paperMode} compact />
+                  ) : (
+                    <span className="text-[11px] font-bold text-slate-500">ختم الشركة والتوقيع</span>
+                  )}
                 </div>
               </div>
             </div>
@@ -338,8 +354,8 @@ export function InspectionPrintModal({
           currentSettings={workspace.printSettings}
           onSaved={(saved) => {
             setPaperMode(saved.defaultPaperMode ?? 'colored');
-            setTopMm(saved.preprintedTopMm ?? 34);
-            setBottomMm(saved.preprintedBottomMm ?? 22);
+            setTopMm(saved.preprintedTopMm ?? 38);
+            setBottomMm(saved.preprintedBottomMm ?? 35);
             onNotify('تم تحديث بيانات الترويسة وإعدادات الورق');
           }}
           onClose={() => setShowBrandSettings(false)}

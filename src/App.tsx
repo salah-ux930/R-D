@@ -81,6 +81,7 @@ function AppShell() {
   const [inspections, setInspections] = useState<InspectionReport[]>([]);
   const [payments, setPayments] = useState<CustomerPayment[]>([]);
   const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const [membersSynced, setMembersSynced] = useState(false);
   const [invites, setInvites] = useState<WorkspaceAccess[]>([]);
   const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
@@ -136,9 +137,12 @@ function AppShell() {
       if (!u) {
         setWorkspace(null);
         setMember(null);
+        setMembers([]);
+        setMembersSynced(false);
         setBootError(null);
         return;
       }
+      setMembersSynced(false);
       await runBootstrap(u);
     });
     return unsub;
@@ -149,8 +153,15 @@ function AppShell() {
   const wsOwnerId = workspace?.ownerId;
   const uid = user?.uid;
   const userEmail = user?.email || '';
-  const isMemberActive = Boolean(member?.active);
-  const canManageUsers = hasPerm(member, wsOwnerId, uid, 'canManageUsers');
+  const liveMemberDoc = uid ? members.find((m) => m.uid === uid) : undefined;
+  const effectiveMember: WorkspaceMember | null =
+    membersSynced && uid && wsOwnerId && uid !== wsOwnerId && !liveMemberDoc
+      ? member
+        ? { ...member, active: false }
+        : null
+      : liveMemberDoc || member;
+  const isMemberActive = Boolean(effectiveMember?.active);
+  const canManageUsers = hasPerm(effectiveMember, wsOwnerId, uid, 'canManageUsers');
 
   useEffect(() => {
     if (!authReady || !uid || !wsId || !isMemberActive) return;
@@ -201,7 +212,10 @@ function AppShell() {
       subscribeCol<CustomerPayment>('payments', setPayments, (a, b) =>
         b.paymentDate.localeCompare(a.paymentDate)
       ),
-      subscribeCol<WorkspaceMember>('members', setMembers),
+      subscribeCol<WorkspaceMember>('members', (rows) => {
+        setMembers(rows);
+        setMembersSynced(true);
+      }),
     ];
 
     return () => {
@@ -301,7 +315,7 @@ function AppShell() {
     return <AuthGate errorMsg={bootError} />;
   }
 
-  if (!workspace || !member) {
+  if (!workspace || !effectiveMember) {
     return (
       <div dir="rtl" className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
@@ -331,13 +345,13 @@ function AppShell() {
     );
   }
 
-  if (!member.active) {
+  if (!effectiveMember.active) {
     return (
       <div dir="rtl" className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white border border-slate-200 rounded-xl p-8 text-center space-y-4">
           <h2 className="text-lg font-bold text-slate-900">الحساب موقوف مؤقتاً</h2>
           <p className="text-xs text-slate-600 leading-relaxed">
-            تم إيقاف صلاحية دخول هذا الحساب ({formatLoginHandle(user.email, member.username)}) من قبل مدير النظام في مساحة العمل.
+            تم إيقاف صلاحية دخول هذا الحساب ({formatLoginHandle(user.email, effectiveMember.username)}) من قبل مدير النظام في مساحة العمل.
           </p>
           <button
             type="button"
@@ -352,15 +366,15 @@ function AppShell() {
   }
 
   // Granular Permission Flags
-  const canManageStages = hasPerm(member, workspace.ownerId, user.uid, 'canManageStages');
-  const canManageCustomers = hasPerm(member, workspace.ownerId, user.uid, 'canManageCustomers');
-  const canCreateEditQuotes = hasPerm(member, workspace.ownerId, user.uid, 'canCreateEditQuotes');
-  const canApproveQuotes = hasPerm(member, workspace.ownerId, user.uid, 'canApproveQuotes');
-  const canCreateEditOrders = hasPerm(member, workspace.ownerId, user.uid, 'canCreateEditOrders');
-  const canManageDrawings = hasPerm(member, workspace.ownerId, user.uid, 'canManageDrawings');
-  const canManageInspections = hasPerm(member, workspace.ownerId, user.uid, 'canManageInspections');
-  const canRecordPayments = hasPerm(member, workspace.ownerId, user.uid, 'canRecordPayments');
-  const canDelete = hasPerm(member, workspace.ownerId, user.uid, 'canDeleteRecords');
+  const canManageStages = hasPerm(effectiveMember, workspace.ownerId, user.uid, 'canManageStages');
+  const canManageCustomers = hasPerm(effectiveMember, workspace.ownerId, user.uid, 'canManageCustomers');
+  const canCreateEditQuotes = hasPerm(effectiveMember, workspace.ownerId, user.uid, 'canCreateEditQuotes');
+  const canApproveQuotes = hasPerm(effectiveMember, workspace.ownerId, user.uid, 'canApproveQuotes');
+  const canCreateEditOrders = hasPerm(effectiveMember, workspace.ownerId, user.uid, 'canCreateEditOrders');
+  const canManageDrawings = hasPerm(effectiveMember, workspace.ownerId, user.uid, 'canManageDrawings');
+  const canManageInspections = hasPerm(effectiveMember, workspace.ownerId, user.uid, 'canManageInspections');
+  const canRecordPayments = hasPerm(effectiveMember, workspace.ownerId, user.uid, 'canRecordPayments');
+  const canDelete = hasPerm(effectiveMember, workspace.ownerId, user.uid, 'canDeleteRecords');
   const canChangeStage = canCreateEditOrders || canManageDrawings || canManageInspections;
   const canChangePassword = user.providerData.some((p) => p.providerId === 'password');
 
@@ -421,7 +435,7 @@ function AppShell() {
         canManageStages={canManageStages}
         canManageUsers={canManageUsers}
         workspace={workspace}
-        member={member}
+        member={effectiveMember}
         userEmail={user.email || ''}
         canChangePassword={canChangePassword}
         onOpenPasswordChange={() => {
@@ -464,7 +478,14 @@ function AppShell() {
               drawings={drawings}
               inspections={inspections}
               stages={stages}
-              canSeedDemo={canManageCustomers && canCreateEditQuotes && canCreateEditOrders}
+              canSeedDemo={
+                canManageCustomers &&
+                canCreateEditQuotes &&
+                canCreateEditOrders &&
+                canManageDrawings &&
+                canManageInspections &&
+                canRecordPayments
+              }
               onSeedDemo={async () => {
                 await seedSampleOperationalData(workspace.id, user, stages);
                 notify('تم تحميل البيانات التجريبية بنجاح');

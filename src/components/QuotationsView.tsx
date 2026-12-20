@@ -407,6 +407,10 @@ export function QuotationsView({
 
   const handleSaveQuotation = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!quoteNumber.trim()) {
+      setError('يرجى إدخال رقم عرض السعر.');
+      return;
+    }
     const cust = customers.find((c) => c.id === customerId);
     if (!cust) {
       setError('يرجى اختيار العميل أولاً (أو إضافة عميل من قسم العملاء).');
@@ -414,6 +418,14 @@ export function QuotationsView({
     }
     if (!projectName.trim() || !attentionTo.trim() || !salesRepName.trim()) {
       setError('يرجى استيفاء اسم المشروع وعناية من وموظف المبيعات.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(issueDate)) {
+      setError('يرجى تحديد تاريخ إصدار صحيح.');
+      return;
+    }
+    if (!items.some((it) => it.description.trim().length > 0 && Number(it.quantity) > 0)) {
+      setError('يجب إضافة بند واحد على الأقل بوصف صحيح وكمية أكبر من صفر.');
       return;
     }
     if (revisingQuote && !changeReason.trim()) {
@@ -468,7 +480,14 @@ export function QuotationsView({
       }
       setShowEditorModal(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر حفظ عرض السعر');
+      const msg = err instanceof Error ? err.message : 'تعذر حفظ عرض السعر';
+      if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+        setError(
+          'تعذر حفظ عرض السعر بسبب عدم توفر صلاحية «إنشاء وتعديل عروض الأسعار» لحسابك في قاعدة البيانات أو عدم تطابق بيانات الحقول. يرجى مراجعة مدير النظام للتأكد من تفعيل الصلاحية ثم إعادة المحاولة.'
+        );
+      } else {
+        setError(msg);
+      }
     } finally {
       setSaving(false);
     }

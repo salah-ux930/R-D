@@ -147,6 +147,7 @@ export function DashboardView({
   onOpenOrder,
 }: DashboardViewProps) {
   const [seeding, setSeeding] = useState(false);
+  const [seedError, setSeedError] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<DashboardKpiPrefs>(() => loadPrefs(userId));
   const [isCustomizing, setIsCustomizing] = useState(false);
   const [draggedId, setDraggedId] = useState<KpiCardId | null>(null);
@@ -318,8 +319,16 @@ export function DashboardView({
 
   const handleSeed = async () => {
     setSeeding(true);
+    setSeedError(null);
     try {
       await onSeedDemo();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+        setSeedError('ليست لديك جميع الصلاحيات اللازمة لتحميل البيانات التجريبية الكاملة. يرجى مراجعة مدير النظام.');
+      } else {
+        setSeedError('تعذر تحميل البيانات التجريبية. يرجى المحاولة مرة أخرى.');
+      }
     } finally {
       setSeeding(false);
     }
@@ -328,22 +337,29 @@ export function DashboardView({
   return (
     <div className="space-y-6">
       {customers.length === 0 && quotations.length === 0 && orders.length === 0 && canSeedDemo && (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <h2 className="text-base font-bold text-slate-900">مرحباً بك في مساحة العمل الجديدة</h2>
-            <p className="text-sm text-slate-600 mt-1">
-              يمكنك البدء بإضافة عملائك وعروض الأسعار مباشرة، أو تحميل بيانات تجريبية متكاملة لاستعراض كل الشاشات والإصدارات.
-            </p>
+        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-base font-bold text-slate-900">مرحباً بك في مساحة العمل الجديدة</h2>
+              <p className="text-sm text-slate-600 mt-1">
+                يمكنك البدء بإضافة عملائك وعروض الأسعار مباشرة، أو تحميل بيانات تجريبية متكاملة لاستعراض كل الشاشات والإصدارات.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleSeed}
+              disabled={seeding}
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Database className="w-4 h-4" />
+              <span>{seeding ? 'جاري تحميل البيانات...' : 'تحميل بيانات تجريبية للبدء'}</span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={handleSeed}
-            disabled={seeding}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-blue-700 rounded-lg hover:bg-blue-800 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Database className="w-4 h-4" />
-            <span>{seeding ? 'جاري تحميل البيانات...' : 'تحميل بيانات تجريبية للبدء'}</span>
-          </button>
+          {seedError && (
+            <p className="text-xs text-rose-700 bg-rose-50 p-2.5 rounded-lg border border-rose-200">
+              {seedError}
+            </p>
+          )}
         </div>
       )}
 

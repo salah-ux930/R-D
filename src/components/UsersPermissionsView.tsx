@@ -206,8 +206,9 @@ export function UsersPermissionsView({
     }
   };
 
-  const memberByEmail = new Map(members.map((m) => [m.emailLower, m]));
-  const accessByEmail = new Map(invites.map((a) => [a.emailLower, a]));
+  const memberByEmail = new Map(members.map((m) => [m.emailLower.toLowerCase(), m]));
+  const memberByUid = new Map(members.map((m) => [m.uid, m]));
+  const accessByEmail = new Map(invites.map((a) => [a.emailLower.toLowerCase(), a]));
   const allEmails = Array.from(new Set([...memberByEmail.keys(), ...accessByEmail.keys()]));
 
   return (
@@ -282,8 +283,8 @@ export function UsersPermissionsView({
           </thead>
           <tbody className="divide-y divide-slate-200">
             {allEmails.map((em) => {
-              const m = memberByEmail.get(em);
               const acc = accessByEmail.get(em);
+              const m = memberByEmail.get(em) || (acc?.claimedUid ? memberByUid.get(acc.claimedUid) : undefined);
               const src = m || acc!;
               const isOwner = m?.uid === workspace.ownerId;
               const enabledCount = Object.values(src.permissions || {}).filter(Boolean).length;

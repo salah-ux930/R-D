@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Globe, Layers, Mail, MapPin, Palette, Phone, RotateCcw, X, Zap } from 'lucide-react';
+import { Layers, Palette, RotateCcw, X, Zap } from 'lucide-react';
 import {
   DEFAULT_PRINT_SETTINGS,
   type PrintBrandingSettings,
@@ -12,13 +12,16 @@ import transmissionTowerImg from '../assets/images/mereco_transmission_tower_179
 import lightingPolesImg from '../assets/images/mereco_lighting_poles_1797618949071.jpg';
 import switchgearImg from '../assets/images/mereco_switchgear_cabinets_1797618949101.jpg';
 
+export const COMPANY_LETTERHEAD_IMAGE = '/assets/aistudio/image_4688962a.png';
+export const COMPANY_STAMP_IMAGE = '/assets/aistudio/image_a6d4b613.png';
+
 export function resolvePrintSettings(settings?: PrintBrandingSettings | null): PrintBrandingSettings {
   return {
     ...DEFAULT_PRINT_SETTINGS,
     ...(settings || {}),
     defaultPaperMode: settings?.defaultPaperMode === 'preprinted' ? 'preprinted' : 'colored',
-    preprintedTopMm: Math.min(80, Math.max(10, Number(settings?.preprintedTopMm ?? 34) || 34)),
-    preprintedBottomMm: Math.min(60, Math.max(10, Number(settings?.preprintedBottomMm ?? 22) || 22)),
+    preprintedTopMm: Math.min(80, Math.max(10, Number(settings?.preprintedTopMm ?? 38) || 38)),
+    preprintedBottomMm: Math.min(60, Math.max(10, Number(settings?.preprintedBottomMm ?? 35) || 35)),
     showCoverShowcase: settings?.showCoverShowcase !== false,
   };
 }
@@ -30,16 +33,16 @@ interface PrintHeaderProps {
 }
 
 export function PrintHeader({ settings, paperMode = 'colored', topMm }: PrintHeaderProps) {
-  const reservedHeight = Math.min(80, Math.max(10, Number(topMm ?? settings.preprintedTopMm ?? 34) || 34));
+  const reservedHeight = Math.min(80, Math.max(10, Number(topMm ?? settings.preprintedTopMm ?? 38) || 38));
 
   if (paperMode === 'preprinted') {
     return (
       <div
         dir="rtl"
         style={{ height: `${reservedHeight}mm` }}
-        className="w-full mb-2 flex items-center justify-center border border-dashed border-amber-300/90 bg-amber-50/30 rounded print:border-0 print:bg-transparent select-none"
+        className="w-full shrink-0 flex items-center justify-center border-b border-dashed border-amber-300/90 bg-amber-50/30 print:border-0 print:bg-transparent select-none"
       >
-        <span className="no-print text-[10.5px] font-medium text-amber-800">
+        <span className="no-print text-[10.5px] font-medium text-amber-800 px-3 py-1 rounded bg-white/80 border border-amber-200">
           منطقة الترويسة المطبوعة مسبقاً ({reservedHeight} مم) — تُترك فارغة عند الطباعة
         </span>
       </div>
@@ -47,63 +50,39 @@ export function PrintHeader({ settings, paperMode = 'colored', topMm }: PrintHea
   }
 
   return (
-    <div dir="rtl" className="w-full mb-2.5 select-none">
-      <div className="flex items-center justify-between gap-2">
-        {/* Arabic Navy Banner (Right in RTL) */}
-        <div
-          className="flex-1 bg-[#1f2c78] text-white px-4 py-2.5 text-center border-b-2 border-[#eab308]"
-          style={{ borderBottomLeftRadius: '20px', borderTopRightRadius: '4px' }}
-        >
-          <p className="text-[16px] font-extrabold leading-tight tracking-tight">
-            {settings.companyNameAr}
-          </p>
-          <p className="text-[9.5px] text-blue-100 mt-0.5 leading-snug">
-            {settings.companySubtitleAr}
-          </p>
-        </div>
+    <div
+      className="relative z-10 w-full shrink-0 overflow-hidden bg-white select-none"
+      style={{ aspectRatio: '1280 / 212' }}
+    >
+      <img
+        src={COMPANY_LETTERHEAD_IMAGE}
+        alt={settings.companyNameAr || 'ترويسة الشركة'}
+        className="absolute left-0 top-0 w-full max-w-none h-auto pointer-events-none"
+        style={{ transform: 'translateY(-1.458%)' }}
+      />
+    </div>
+  );
+}
 
-        {/* Center Precision Gear & Lightning Emblem */}
-        <div className="w-28 shrink-0 flex flex-col items-center justify-center px-1">
-          <svg viewBox="0 0 110 74" className="w-20 h-14">
-            <g fill="#1f2c78">
-              <circle cx="55" cy="35" r="24" />
-              <rect x="50" y="4" width="10" height="8" rx="1.5" />
-              <rect x="50" y="58" width="10" height="8" rx="1.5" />
-              <rect x="24" y="30" width="8" height="10" rx="1.5" />
-              <rect x="78" y="30" width="8" height="10" rx="1.5" />
-              <rect x="33" y="11" width="9" height="9" rx="1.5" transform="rotate(42 37.5 15.5)" />
-              <rect x="68" y="11" width="9" height="9" rx="1.5" transform="rotate(-42 72.5 15.5)" />
-              <rect x="33" y="50" width="9" height="9" rx="1.5" transform="rotate(-42 37.5 54.5)" />
-              <rect x="68" y="50" width="9" height="9" rx="1.5" transform="rotate(42 72.5 54.5)" />
-            </g>
-            <circle cx="55" cy="35" r="18" fill="#ffffff" stroke="#eab308" strokeWidth="1.5" />
-            <path
-              d="M41 42 L48 24 L54.5 34.5 L63.5 18 L68.5 42 L62.5 42 L59.5 31.5 L54 42 L49 33 L45.5 42 Z"
-              fill="#1f2c78"
-            />
-            <polygon points="60,16 65,16 61.5,24 65.5,24 58,33 60.5,25.5 57,25.5" fill="#eab308" />
-          </svg>
-          <span className="text-[7.5px] font-black tracking-wider text-[#1f2c78] uppercase -mt-1 whitespace-nowrap">
-            {settings.companyNameEn.split(' ').slice(0, 2).join(' ')}
-          </span>
-        </div>
+export function PrintWatermark({ paperMode = 'colored' }: { paperMode?: PrintPaperMode }) {
+  if (paperMode === 'preprinted') return null;
 
-        {/* English Navy Banner (Left in RTL) */}
-        <div
-          dir="ltr"
-          className="flex-1 bg-[#1f2c78] text-white px-4 py-2.5 text-center border-b-2 border-[#eab308]"
-          style={{ borderBottomRightRadius: '20px', borderTopLeftRadius: '4px' }}
-        >
-          <p className="text-[14px] font-extrabold leading-tight tracking-tight">
-            {settings.companyNameEn}
-          </p>
-          <p className="text-[9px] text-blue-100 mt-0.5 leading-snug">
-            {settings.companySubtitleEn}
-          </p>
-        </div>
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none select-none absolute inset-x-0 top-1/2 -translate-y-1/2 flex items-center justify-center z-0 overflow-hidden"
+    >
+      <div
+        className="relative w-[84%] overflow-hidden"
+        style={{ aspectRatio: '1280 / 630' }}
+      >
+        <img
+          src={COMPANY_LETTERHEAD_IMAGE}
+          alt=""
+          className="absolute left-0 top-0 w-full max-w-none h-auto mix-blend-multiply opacity-90"
+          style={{ transform: 'translateY(-31.956%)' }}
+        />
       </div>
-      <div className="h-[2.5px] bg-[#1f2c78] mt-1.5" />
-      <div className="h-[1px] bg-[#eab308] mt-[1.5px]" />
     </div>
   );
 }
@@ -115,16 +94,16 @@ interface PrintFooterProps {
 }
 
 export function PrintFooter({ settings, paperMode = 'colored', bottomMm }: PrintFooterProps) {
-  const reservedHeight = Math.min(60, Math.max(10, Number(bottomMm ?? settings.preprintedBottomMm ?? 22) || 22));
+  const reservedHeight = Math.min(60, Math.max(10, Number(bottomMm ?? settings.preprintedBottomMm ?? 35) || 35));
 
   if (paperMode === 'preprinted') {
     return (
       <div
         dir="rtl"
         style={{ height: `${reservedHeight}mm` }}
-        className="w-full mt-auto flex items-center justify-center border border-dashed border-amber-300/90 bg-amber-50/30 rounded print:border-0 print:bg-transparent select-none"
+        className="w-full shrink-0 mt-auto flex items-center justify-center border-t border-dashed border-amber-300/90 bg-amber-50/30 print:border-0 print:bg-transparent select-none"
       >
-        <span className="no-print text-[10.5px] font-medium text-amber-800">
+        <span className="no-print text-[10.5px] font-medium text-amber-800 px-3 py-1 rounded bg-white/80 border border-amber-200">
           منطقة التذييل المطبوع مسبقاً ({reservedHeight} مم) — يُترك فارغاً عند الطباعة
         </span>
       </div>
@@ -132,80 +111,37 @@ export function PrintFooter({ settings, paperMode = 'colored', bottomMm }: Print
   }
 
   return (
-    <div dir="rtl" className="w-full mt-auto pt-2.5 select-none">
-      <div className="h-[2px] bg-[#eab308]" />
-      <div className="relative flex items-stretch bg-[#1f2c78] text-white overflow-hidden min-h-[44px]">
-        {/* Right Yellow Lightning Corner */}
-        <div className="relative w-12 shrink-0 bg-[#1f2c78] flex items-center justify-center">
-          <svg viewBox="0 0 60 60" className="w-full h-full" preserveAspectRatio="none">
-            <polygon points="60,0 60,60 6,60" fill="#eab308" />
-          </svg>
-          <Zap className="w-3.5 h-3.5 text-[#1f2c78] fill-[#1f2c78] absolute bottom-1.5 right-1.5" />
-        </div>
-
-        {/* Center Contact Info */}
-        <div className="flex-1 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[9.5px]">
-          <div className="space-y-0.5">
-            <div className="flex items-center gap-1.5 font-semibold">
-              <MapPin className="w-3 h-3 text-[#eab308] shrink-0" />
-              <span>{settings.address}</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-3 text-blue-100 font-mono text-[9px]">
-              <span className="inline-flex items-center gap-1">
-                <Phone className="w-2.5 h-2.5 text-[#eab308]" />
-                Tel &amp; Fax: {settings.telFax}
-              </span>
-              <span>Mob.: {settings.mobiles}</span>
-            </div>
-          </div>
-
-          <div dir="ltr" className="space-y-0.5 text-left font-mono text-[9px] text-blue-100">
-            <div className="flex items-center gap-1.5">
-              <Globe className="w-3 h-3 text-[#eab308] shrink-0" />
-              <span>{settings.website}</span>
-            </div>
-            <div className="flex items-center gap-1.5">
-              <Mail className="w-3 h-3 text-[#eab308] shrink-0" />
-              <span>{settings.email}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Left Yellow Lightning Corner */}
-        <div className="relative w-12 shrink-0 bg-[#1f2c78] flex items-center justify-center">
-          <svg viewBox="0 0 60 60" className="w-full h-full" preserveAspectRatio="none">
-            <polygon points="0,0 0,60 54,60" fill="#eab308" />
-          </svg>
-          <Zap className="w-3.5 h-3.5 text-[#1f2c78] fill-[#1f2c78] absolute bottom-1.5 left-1.5" />
-        </div>
-      </div>
+    <div
+      className="relative z-10 w-full shrink-0 mt-auto overflow-hidden bg-white select-none"
+      style={{ aspectRatio: '1280 / 210' }}
+    >
+      <img
+        src={COMPANY_LETTERHEAD_IMAGE}
+        alt={settings.companyNameAr || 'تذييل الشركة'}
+        className="absolute left-0 bottom-0 w-full max-w-none h-auto pointer-events-none"
+      />
     </div>
   );
 }
 
 export function PrintStamp({
   settings,
-  paperMode = 'colored',
+  compact = false,
 }: {
   settings: PrintBrandingSettings;
   paperMode?: PrintPaperMode;
+  compact?: boolean;
 }) {
-  const shortEn = settings.companyNameEn.split(' ').slice(0, 2).join(' ').toUpperCase();
-  const inkColor = paperMode === 'colored' ? '#1f2c78' : '#334155';
-
   return (
     <div className="flex flex-col items-center text-center select-none">
-      <p className="text-[11.5px] font-bold text-slate-900 mb-1">{settings.stampLabel}</p>
-      <div
-        className="w-32 h-16 rounded-[999px] border-2 flex flex-col items-center justify-center px-2 py-1"
-        style={{ borderColor: inkColor, color: inkColor }}
-      >
-        <div className="text-[9.5px] font-extrabold leading-tight truncate max-w-full">
-          {settings.stampLabel}
-        </div>
-        <div className="w-20 h-[1px] my-0.5 opacity-50" style={{ backgroundColor: inkColor }} />
-        <div className="text-[8px] font-mono font-bold tracking-wider">{shortEn}</div>
-      </div>
+      {!compact && settings.stampLabel && (
+        <p className="text-[11px] font-bold text-slate-900 mb-1">{settings.stampLabel}</p>
+      )}
+      <img
+        src={COMPANY_STAMP_IMAGE}
+        alt={settings.stampLabel || 'ختم الشركة'}
+        className={`${compact ? 'w-32' : 'w-44'} h-auto object-contain mix-blend-multiply pointer-events-none`}
+      />
     </div>
   );
 }
@@ -226,7 +162,7 @@ function CoverPhotoSlot({
   if (failed) {
     return (
       <div className="w-full h-full bg-slate-100 flex flex-col items-center justify-center p-2 text-center">
-        <Zap className="w-6 h-6 text-[#1f2c78] mb-1" />
+        <Zap className="w-6 h-6 text-[#2d3194] mb-1" />
         <span className="text-[10px] font-bold text-slate-700">{fallbackTitle}</span>
       </div>
     );
@@ -245,10 +181,10 @@ function CoverPhotoSlot({
 
 export function PrintCoverProductShowcase() {
   return (
-    <div className="my-3.5 space-y-2.5 select-none">
+    <div className="my-3 space-y-2.5 select-none">
       {/* Row 1: Two wide cards matching ME-TS-301 Page 1 */}
       <div className="grid grid-cols-2 gap-2.5">
-        <div className="bg-slate-100 border border-slate-300 rounded h-36 overflow-hidden">
+        <div className="bg-slate-100 border border-slate-300 rounded h-32 overflow-hidden">
           <CoverPhotoSlot
             src={disconnectorImg}
             alt="Three-pole medium voltage disconnector switch assembly"
@@ -257,7 +193,7 @@ export function PrintCoverProductShowcase() {
           />
         </div>
 
-        <div className="bg-sky-700 border border-slate-300 rounded h-36 overflow-hidden">
+        <div className="bg-sky-700 border border-slate-300 rounded h-32 overflow-hidden">
           <CoverPhotoSlot
             src={overheadLineImg}
             alt="Overhead electrical distribution lines and utility engineers"
@@ -268,7 +204,7 @@ export function PrintCoverProductShowcase() {
       </div>
 
       {/* Row 2: Three cards matching ME-TS-301 Page 1 */}
-      <div className="grid grid-cols-12 gap-2.5 h-52">
+      <div className="grid grid-cols-12 gap-2.5 h-44">
         <div className="col-span-3 bg-blue-950 border border-slate-300 rounded overflow-hidden">
           <CoverPhotoSlot
             src={transmissionTowerImg}
@@ -335,19 +271,19 @@ export function PrintPaperModeToolbarControls({
           onClick={() => onPaperModeChange('colored')}
           className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             paperMode === 'colored'
-              ? 'bg-[#1f2c78] text-white shadow-sm'
+              ? 'bg-[#2d3194] text-white shadow-sm'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
           <Palette className="w-3.5 h-3.5" />
-          <span>طباعة ملونة (بالترويسة)</span>
+          <span>ورق الشركة الرسمي</span>
         </button>
         <button
           type="button"
           onClick={() => onPaperModeChange('preprinted')}
           className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
             paperMode === 'preprinted'
-              ? 'bg-amber-600 text-white shadow-sm'
+              ? 'bg-[#e67819] text-white shadow-sm'
               : 'text-slate-600 hover:text-slate-900'
           }`}
         >
@@ -366,7 +302,7 @@ export function PrintPaperModeToolbarControls({
               max={80}
               value={topMm}
               onChange={(e) =>
-                onTopMmChange(Math.min(80, Math.max(10, Number(e.target.value) || 34)))
+                onTopMmChange(Math.min(80, Math.max(10, Number(e.target.value) || 38)))
               }
               className="w-12 px-1.5 py-0.5 bg-white border border-amber-300 rounded text-center font-mono text-[11px]"
             />
@@ -381,7 +317,7 @@ export function PrintPaperModeToolbarControls({
               max={60}
               value={bottomMm}
               onChange={(e) =>
-                onBottomMmChange(Math.min(60, Math.max(10, Number(e.target.value) || 22)))
+                onBottomMmChange(Math.min(60, Math.max(10, Number(e.target.value) || 35)))
               }
               className="w-12 px-1.5 py-0.5 bg-white border border-amber-300 rounded text-center font-mono text-[11px]"
             />
@@ -462,18 +398,18 @@ export function PrintSettingsModal({
                   onClick={() => setForm({ ...form, defaultPaperMode: 'colored' })}
                   className={`px-3 py-1 rounded text-xs font-medium cursor-pointer ${
                     form.defaultPaperMode !== 'preprinted'
-                      ? 'bg-[#1f2c78] text-white'
+                      ? 'bg-[#2d3194] text-white'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  طباعة ملونة بترويسة الشركة
+                  ورق الشركة الرسمي (بالترويسة والعلامة المائية)
                 </button>
                 <button
                   type="button"
                   onClick={() => setForm({ ...form, defaultPaperMode: 'preprinted' })}
                   className={`px-3 py-1 rounded text-xs font-medium cursor-pointer ${
                     form.defaultPaperMode === 'preprinted'
-                      ? 'bg-amber-600 text-white'
+                      ? 'bg-[#e67819] text-white'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
@@ -491,9 +427,9 @@ export function PrintSettingsModal({
                   type="number"
                   min={10}
                   max={80}
-                  value={form.preprintedTopMm ?? 34}
+                  value={form.preprintedTopMm ?? 38}
                   onChange={(e) =>
-                    setForm({ ...form, preprintedTopMm: Number(e.target.value) || 34 })
+                    setForm({ ...form, preprintedTopMm: Number(e.target.value) || 38 })
                   }
                   className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg font-mono"
                 />
@@ -506,9 +442,9 @@ export function PrintSettingsModal({
                   type="number"
                   min={10}
                   max={60}
-                  value={form.preprintedBottomMm ?? 22}
+                  value={form.preprintedBottomMm ?? 35}
                   onChange={(e) =>
-                    setForm({ ...form, preprintedBottomMm: Number(e.target.value) || 22 })
+                    setForm({ ...form, preprintedBottomMm: Number(e.target.value) || 35 })
                   }
                   className="w-full px-3 py-2 bg-white border border-slate-200 rounded-lg font-mono"
                 />
@@ -684,7 +620,7 @@ export function PrintSettingsModal({
               <button
                 type="submit"
                 disabled={saving}
-                className="px-5 py-2 text-xs font-semibold text-white bg-[#1f2c78] rounded-lg hover:bg-[#192363] disabled:opacity-60 cursor-pointer"
+                className="px-5 py-2 text-xs font-semibold text-white bg-[#2d3194] rounded-lg hover:bg-[#23277a] disabled:opacity-60 cursor-pointer"
               >
                 {saving ? 'جاري الحفظ...' : 'حفظ الإعدادات'}
               </button>

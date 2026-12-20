@@ -80,10 +80,26 @@ function sanitizeCode(val: string, fallback: string): string {
 }
 
 function actorInfo(user: User) {
-  const email = clampStr(user.email || 'user@company.local', 160);
+  const email = clampStr(user.email || 'user@company.local', 160) || 'user@company.local';
   const rawName = user.displayName || formatLoginHandle(email) || 'مستخدم';
-  const name = clampStr(rawName, 120);
+  const name = clampStr(rawName, 120) || 'مستخدم';
   return { uid: user.uid, name, email };
+}
+
+function arePermissionsEqual(a?: Partial<PermissionMatrix> | null, b?: Partial<PermissionMatrix> | null): boolean {
+  const keys: (keyof PermissionMatrix)[] = [
+    'canManageUsers',
+    'canManageStages',
+    'canManageCustomers',
+    'canCreateEditQuotes',
+    'canApproveQuotes',
+    'canCreateEditOrders',
+    'canManageDrawings',
+    'canManageInspections',
+    'canRecordPayments',
+    'canDeleteRecords',
+  ];
+  return keys.every((k) => Boolean(a?.[k]) === Boolean(b?.[k]));
 }
 
 export async function recordActivityLog(
@@ -477,6 +493,25 @@ export async function bootstrapWorkspaceForUser(user: User): Promise<{
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+      } else {
+        const existingMemberData = existingMemberSnap.data() as Partial<WorkspaceMember>;
+        const targetDisplayName = matchedAccess.displayName || existingMemberData.displayName || actor.name;
+        const needsSync =
+          existingMemberData.role !== matchedAccess.role ||
+          existingMemberData.active !== matchedAccess.active ||
+          existingMemberData.accessId !== matchedAccess.id ||
+          existingMemberData.displayName !== targetDisplayName ||
+          !arePermissionsEqual(existingMemberData.permissions, matchedAccess.permissions);
+        if (needsSync) {
+          await updateDoc(memberRef, {
+            displayName: clampStr(targetDisplayName, 120),
+            role: matchedAccess.role,
+            permissions: matchedAccess.permissions,
+            active: matchedAccess.active,
+            accessId: matchedAccess.id,
+            updatedAt: serverTimestamp(),
+          });
+        }
       }
       if (!matchedAccess.claimedUid) {
         await updateDoc(doc(db, 'workspaceAccess', matchedAccess.id), {
@@ -707,8 +742,8 @@ export async function updateWorkspacePrintSettings(
   printSettings: PrintBrandingSettings
 ): Promise<void> {
   const path = `workspaces/${workspaceId}`;
-  const topMm = Math.min(80, Math.max(10, Number(printSettings.preprintedTopMm ?? 34) || 34));
-  const bottomMm = Math.min(60, Math.max(10, Number(printSettings.preprintedBottomMm ?? 22) || 22));
+  const topMm = Math.min(80, Math.max(10, Number(printSettings.preprintedTopMm ?? 38) || 38));
+  const bottomMm = Math.min(60, Math.max(10, Number(printSettings.preprintedBottomMm ?? 35) || 35));
   try {
     await updateDoc(doc(db, path), {
       printSettings: {
@@ -912,29 +947,54 @@ export async function updateMemberAndAccessPermissions(
   },
   actorUser?: User
 ): Promise<void> {
+  const cleanName = clampStr(input.displayName, 120);
+  const accessIdToSync = input.accessDoc?.id || input.memberDoc?.accessId || '';
+  const targetMemberId = input.memberDoc?.id || input.accessDoc?.claimedUid || '';
+
   try {
-    if (input.accessDoc) {
-      await updateDoc(doc(db, 'workspaceAccess', input.accessDoc.id), {
-        displayName: clampStr(input.displayName, 120),
+    if (accessIdToSync) {
+      await updateDoc(doc(db, 'workspaceAccess', accessIdToSync), {
+        displayName: cleanName,
         role: input.role,
         permissions: input.permissions,
         active: input.active,
         updatedAt: serverTimestamp(),
       });
     }
-    if (input.memberDoc) {
-      await updateDoc(doc(db, 'workspaces', workspaceId, 'members', input.memberDoc.id), {
-        displayName: clampStr(input.displayName, 120),
-        role: input.role,
-        permissions: input.permissions,
-        active: input.active,
-        updatedAt: serverTimestamp(),
-      });
+    if (targetMemberId) {
+      const memberRef = doc(db, 'workspaces', workspaceId, 'members', targetMemberId);
+      const memSnap = input.memberDoc ? null : await getDoc(memberRef);
+      if (input.memberDoc || memSnap?.exists()) {
+        await updateDoc(memberRef, {
+          displayName: cleanName,
+          role: input.role,
+          permissions: input.permissions,
+          active: input.active,
+          ...(accessIdToSync ? { accessId: accessIdToSync } : {}),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (input.accessDoc) {
+        const emailLower = input.accessDoc.emailLower.toLowerCase();
+        await setDoc(memberRef, {
+          workspaceId,
+          uid: targetMemberId,
+          email: emailLower,
+          emailLower,
+          username: clampStr(input.accessDoc.username || formatLoginHandle(emailLower), 60),
+          displayName: cleanName || formatLoginHandle(emailLower),
+          role: input.role,
+          permissions: input.permissions,
+          active: input.active,
+          accessId: input.accessDoc.id,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
     }
     await recordActivityLog(workspaceId, actorUser, {
       entityType: 'user',
-      entityId: input.memberDoc?.id || input.accessDoc?.id || 'member',
-      entityLabel: clampStr(input.displayName, 120) || 'عضو',
+      entityId: targetMemberId || accessIdToSync || 'member',
+      entityLabel: cleanName || 'عضو',
       action: 'تحديث صلاحيات مستخدم',
       details: `الدور: ${ROLE_PRESETS[input.role]?.label || input.role} · الحالة: ${input.active ? 'نشط' : 'موقوف'}`,
     });
@@ -1295,28 +1355,32 @@ export async function createQuotation(
   const subtotal = Number(items.reduce((s, it) => s + it.total, 0).toFixed(2));
   const taxRate = Math.min(100, Math.max(0, Number(input.taxRate) || 0));
   const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
-  const validityDays = Math.max(1, Math.round(Number(input.validityDays) || 15));
-  const expiryDate = addDaysISO(input.issueDate, validityDays);
+  const validityDays = Math.min(3650, Math.max(1, Math.round(Number(input.validityDays) || 15)));
+  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(input.issueDate) ? input.issueDate : todayISO();
+  const expiryDate = addDaysISO(issueDate, validityDays);
   const generalTerms = sanitizeGeneralTerms(input.generalTerms);
-  const path = `workspaces/${workspaceId}/quotations/${id}`;
+  const quotePath = `workspaces/${workspaceId}/quotations/${id}`;
+  const revId = makeId('qrev');
+  const revPath = `workspaces/${workspaceId}/quotations/${id}/revisions/${revId}`;
+  let currentPath = quotePath;
 
   try {
-    await setDoc(doc(db, path), {
+    await setDoc(doc(db, quotePath), {
       workspaceId,
-      quoteNumber: clampStr(input.quoteNumber, 40),
+      quoteNumber: clampStr(input.quoteNumber, 40) || id.toUpperCase(),
       currentVersion: 1,
       customerId: input.customer.id,
-      customerCode: clampStr(input.customer.code, 40),
-      customerName: clampStr(input.customer.name, 160),
+      customerCode: clampStr(input.customer.code, 40) || sanitizeCode(input.customer.id, 'CUST'),
+      customerName: clampStr(input.customer.name, 160) || 'عميل',
       customerPhone: clampStr(input.customerPhone ?? input.customer.phone, 40),
       customerFax: clampStr(input.customerFax, 40),
       customerEmail: clampStr(input.customerEmail ?? input.customer.email, 160),
       projectId: clampStr(input.projectId, 128),
       projectName: clampStr(input.projectName, 180),
       attentionTo: clampStr(input.attentionTo, 120),
-      salesRepName: clampStr(input.salesRepName || input.customer.salesRepName, 120),
+      salesRepName: clampStr(input.salesRepName || input.customer.salesRepName || actor.name, 120),
       currency: input.currency,
-      issueDate: input.issueDate,
+      issueDate,
       validityDays,
       expiryDate,
       status: input.status,
@@ -1335,7 +1399,8 @@ export async function createQuotation(
       updatedAt: serverTimestamp(),
     });
 
-    await setDoc(doc(db, 'workspaces', workspaceId, 'quotations', id, 'revisions', makeId('qrev')), {
+    currentPath = revPath;
+    await setDoc(doc(db, revPath), {
       workspaceId,
       quotationId: id,
       versionNumber: 1,
@@ -1355,14 +1420,14 @@ export async function createQuotation(
     await recordActivityLog(workspaceId, user, {
       entityType: 'quotation',
       entityId: id,
-      entityLabel: clampStr(input.quoteNumber, 40),
+      entityLabel: clampStr(input.quoteNumber, 40) || id,
       action: 'إنشاء عرض سعر',
       details: `للعميل ${input.customer.name} · المشروع: ${clampStr(input.projectName, 120)} · الإجمالي ${totalAmount} ${input.currency}`,
     });
 
     return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.CREATE, currentPath);
   }
 }
 
@@ -1395,8 +1460,9 @@ export async function createQuotationRevision(
   const subtotal = Number(items.reduce((s, it) => s + it.total, 0).toFixed(2));
   const taxRate = Math.min(100, Math.max(0, Number(input.taxRate) || 0));
   const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
-  const validityDays = Math.max(1, Math.round(Number(input.validityDays) || 15));
-  const expiryDate = addDaysISO(input.issueDate, validityDays);
+  const validityDays = Math.min(3650, Math.max(1, Math.round(Number(input.validityDays) || 15)));
+  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(input.issueDate) ? input.issueDate : quotation.issueDate;
+  const expiryDate = addDaysISO(issueDate, validityDays);
   const generalTerms = sanitizeGeneralTerms(input.generalTerms ?? quotation.generalTerms);
   const path = `workspaces/${workspaceId}/quotations/${quotation.id}`;
 
@@ -1411,7 +1477,7 @@ export async function createQuotationRevision(
       attentionTo: clampStr(input.attentionTo, 120),
       salesRepName: clampStr(input.salesRepName, 120),
       currency: input.currency,
-      issueDate: input.issueDate,
+      issueDate,
       validityDays,
       expiryDate,
       status: input.status,
@@ -1828,34 +1894,50 @@ export async function createDrawing(
 ): Promise<string> {
   const actor = actorInfo(user);
   const id = makeId('drw');
-  const path = `workspaces/${workspaceId}/drawings/${id}`;
+  const drawingPath = `workspaces/${workspaceId}/drawings/${id}`;
+  const revId = makeId('drev');
+  const revPath = `workspaces/${workspaceId}/drawings/${id}/revisions/${revId}`;
   const parentCustomerId = input.order?.customerId || input.quotation?.customerId;
-  const parentCustomerName = input.order?.customerName || input.quotation?.customerName;
-  const parentProjectName = input.order?.projectName || input.quotation?.projectName;
+  const parentCustomerName = clampStr(input.order?.customerName || input.quotation?.customerName, 160) || 'عميل';
+  const parentProjectName = clampStr(input.order?.projectName || input.quotation?.projectName, 180) || 'مشروع';
+  const drawingCode = clampStr(input.drawingCode, 60);
+  const title = clampStr(input.title, 180);
+  const revision = clampStr(input.revision || 'Rev A', 20) || 'Rev A';
+  const lineItemDescription = clampStr(input.lineItem.description, 240) || title || 'بند';
+  const normOptDate = (val?: string) => {
+    const trimmed = clampStr(val, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : '';
+  };
+  const sentDate = normOptDate(input.sentDate);
+  const approvedDate = normOptDate(input.approvedDate);
 
-  if (!parentCustomerId || !parentCustomerName || !parentProjectName) {
+  if (!parentCustomerId || (!input.order?.id && !input.quotation?.id)) {
     throw new Error('يجب ربط الرسم الهندسي بعرض سعر أو أمر بيع صالح.');
   }
+  if (!drawingCode || !title) {
+    throw new Error('يرجى إدخال كود اللوحة وعنوان الرسم الهندسي.');
+  }
 
+  let currentPath = drawingPath;
   try {
-    await setDoc(doc(db, path), {
+    await setDoc(doc(db, drawingPath), {
       workspaceId,
       quotationId: input.quotation?.id || input.order?.quotationId || '',
       quoteNumber: clampStr(input.quotation?.quoteNumber || input.order?.quotationNumber, 40),
       salesOrderId: input.order?.id || '',
       orderNumber: clampStr(input.order?.orderNumber, 40),
       lineItemId: sanitizeCode(input.lineItem.id, 'item_1'),
-      lineItemDescription: clampStr(input.lineItem.description, 240),
+      lineItemDescription,
       customerId: parentCustomerId,
-      customerName: clampStr(parentCustomerName, 160),
-      projectName: clampStr(parentProjectName, 180),
-      drawingCode: clampStr(input.drawingCode, 60),
-      title: clampStr(input.title, 180),
+      customerName: parentCustomerName,
+      projectName: parentProjectName,
+      drawingCode,
+      title,
       currentVersion: 1,
-      revision: clampStr(input.revision || 'Rev A', 20),
+      revision,
       status: input.status,
-      sentDate: clampStr(input.sentDate, 10),
-      approvedDate: clampStr(input.approvedDate, 10),
+      sentDate,
+      approvedDate,
       approvedBy: clampStr(input.approvedBy, 120),
       fileUrl: clampStr(input.fileUrl, 500),
       lastModificationNote: 'الإصدار الأول للرسم الهندسي',
@@ -1867,14 +1949,15 @@ export async function createDrawing(
       updatedAt: serverTimestamp(),
     });
 
-    await setDoc(doc(db, 'workspaces', workspaceId, 'drawings', id, 'revisions', makeId('drev')), {
+    currentPath = revPath;
+    await setDoc(doc(db, revPath), {
       workspaceId,
       drawingId: id,
       versionNumber: 1,
-      revisionLabel: clampStr(input.revision || 'Rev A', 20),
+      revisionLabel: revision,
       status: input.status,
-      sentDate: clampStr(input.sentDate, 10),
-      approvedDate: clampStr(input.approvedDate, 10),
+      sentDate,
+      approvedDate,
       fileUrl: clampStr(input.fileUrl, 500),
       changeNote: 'تسجيل الرسم الهندسي وإصداره الأول',
       editedBy: actor.uid,
@@ -1886,14 +1969,14 @@ export async function createDrawing(
     await recordActivityLog(workspaceId, user, {
       entityType: 'drawing',
       entityId: id,
-      entityLabel: `${clampStr(input.drawingCode, 60)} (${clampStr(input.revision || 'Rev A', 20)})`,
+      entityLabel: `${drawingCode} (${revision})`,
       action: 'ربط رسم هندسي جديد',
-      details: `${clampStr(input.title, 140)} · البند: ${clampStr(input.lineItem.description, 100)}`,
+      details: `${clampStr(title, 140)} · البند: ${clampStr(lineItemDescription, 100)}`,
     });
 
     return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.CREATE, currentPath);
   }
 }
 
@@ -1917,15 +2000,25 @@ export async function createDrawingRevision(
   const actor = actorInfo(user);
   const nextVersion = (drawing.currentVersion || 1) + 1;
   const path = `workspaces/${workspaceId}/drawings/${drawing.id}`;
+  const drawingCode = clampStr(input.drawingCode, 60) || drawing.drawingCode;
+  const title = clampStr(input.title, 180) || drawing.title;
+  const revision = clampStr(input.revision, 20) || drawing.revision || 'Rev A';
+  const normOptDate = (val?: string) => {
+    const trimmed = clampStr(val, 10);
+    return /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? trimmed : '';
+  };
+  const sentDate = normOptDate(input.sentDate);
+  const approvedDate = normOptDate(input.approvedDate);
+
   try {
     await updateDoc(doc(db, path), {
-      drawingCode: clampStr(input.drawingCode, 60),
-      title: clampStr(input.title, 180),
+      drawingCode,
+      title,
       currentVersion: nextVersion,
-      revision: clampStr(input.revision, 20),
+      revision,
       status: input.status,
-      sentDate: clampStr(input.sentDate, 10),
-      approvedDate: clampStr(input.approvedDate, 10),
+      sentDate,
+      approvedDate,
       approvedBy: clampStr(input.approvedBy, 120),
       fileUrl: clampStr(input.fileUrl, 500),
       lastModificationNote: clampStr(input.changeNote, 500),
@@ -1939,12 +2032,12 @@ export async function createDrawingRevision(
         workspaceId,
         drawingId: drawing.id,
         versionNumber: nextVersion,
-        revisionLabel: clampStr(input.revision, 20),
+        revisionLabel: revision,
         status: input.status,
-        sentDate: clampStr(input.sentDate, 10),
-        approvedDate: clampStr(input.approvedDate, 10),
+        sentDate,
+        approvedDate,
         fileUrl: clampStr(input.fileUrl, 500),
-        changeNote: clampStr(input.changeNote || `إصدار ${input.revision}`, 500),
+        changeNote: clampStr(input.changeNote || `إصدار ${revision}`, 500),
         editedBy: actor.uid,
         editedByName: actor.name,
         editedByEmail: actor.email,
@@ -1955,7 +2048,7 @@ export async function createDrawingRevision(
     await recordActivityLog(workspaceId, user, {
       entityType: 'drawing',
       entityId: drawing.id,
-      entityLabel: `${clampStr(input.drawingCode, 60)} (${clampStr(input.revision, 20)})`,
+      entityLabel: `${drawingCode} (${revision})`,
       action: 'تحديث / إصدار مراجعة رسم هندسي',
       details: `${clampStr(input.changeNote, 240)} · الحالة: ${input.status}`,
     });

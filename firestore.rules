@@ -628,13 +628,31 @@ service cloud.firestore {
               incoming().active == get(/databases/$(database)/documents/workspaceAccess/$(incoming().accessId)).data.active
             )
           );
-        allow update: if isValidId(workspaceId) && isValidId(memberId) && hasPerm(workspaceId, 'canManageUsers') &&
+        allow update: if isValidId(workspaceId) && isValidId(memberId) && isSignedIn() && isEmailVerified() &&
           isValidMember(incoming(), workspaceId) &&
           incoming().workspaceId == existing().workspaceId &&
           incoming().uid == existing().uid &&
           incoming().createdAt == existing().createdAt &&
-          incoming().updatedAt == request.time &&
-          (isAdmin() || incoming().diff(existing()).affectedKeys().hasOnly(['role', 'permissions', 'active', 'displayName', 'updatedAt']));
+          incoming().updatedAt == request.time && (
+            isAdmin() ||
+            (
+              hasPerm(workspaceId, 'canManageUsers') &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['role', 'permissions', 'active', 'displayName', 'accessId', 'updatedAt'])
+            ) ||
+            (
+              memberId == request.auth.uid &&
+              incoming().uid == request.auth.uid &&
+              'accessId' in incoming() &&
+              isValidId(incoming().accessId) &&
+              exists(/databases/$(database)/documents/workspaceAccess/$(incoming().accessId)) &&
+              get(/databases/$(database)/documents/workspaceAccess/$(incoming().accessId)).data.emailLower == request.auth.token.email.lower() &&
+              get(/databases/$(database)/documents/workspaceAccess/$(incoming().accessId)).data.workspaceId == workspaceId &&
+              incoming().role == get(/databases/$(database)/documents/workspaceAccess/$(incoming().accessId)).data.role &&
+              incoming().permissions == get(/databases/$(database)/documents/workspaceAccess/$(incoming().accessId)).data.permissions &&
+              incoming().active == get(/databases/$(database)/documents/workspaceAccess/$(incoming().accessId)).data.active &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['role', 'permissions', 'active', 'displayName', 'accessId', 'updatedAt'])
+            )
+          );
         allow delete: if isValidId(workspaceId) && isValidId(memberId) && hasPerm(workspaceId, 'canManageUsers');
       }
 
@@ -818,7 +836,7 @@ service cloud.firestore {
         allow create: if isValidId(workspaceId) && isValidId(drawingId) && hasPerm(workspaceId, 'canManageDrawings') &&
           isValidDrawing(incoming(), workspaceId) &&
           (!('salesOrderId' in incoming()) || incoming().salesOrderId == '' || exists(/databases/$(database)/documents/workspaces/$(workspaceId)/salesOrders/$(incoming().salesOrderId))) &&
-          (!('quotationId' in incoming()) || incoming().quotationId == '' || exists(/databases/$(database)/documents/workspaces/$(workspaceId)/quotations/$(incoming().quotationId))) &&
+          (('salesOrderId' in incoming() && incoming().salesOrderId != '') || ('quotationId' in incoming() && incoming().quotationId != '' && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/quotations/$(incoming().quotationId)))) &&
           incoming().createdBy == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time;
@@ -835,7 +853,7 @@ service cloud.firestore {
             (
               hasPerm(workspaceId, 'canManageDrawings') &&
               (!('salesOrderId' in incoming()) || incoming().salesOrderId == '' || exists(/databases/$(database)/documents/workspaces/$(workspaceId)/salesOrders/$(incoming().salesOrderId))) &&
-              (!('quotationId' in incoming()) || incoming().quotationId == '' || exists(/databases/$(database)/documents/workspaces/$(workspaceId)/quotations/$(incoming().quotationId))) &&
+              (('salesOrderId' in incoming() && incoming().salesOrderId != '') || ('quotationId' in incoming() && incoming().quotationId != '' && exists(/databases/$(database)/documents/workspaces/$(workspaceId)/quotations/$(incoming().quotationId)))) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['drawingCode', 'title', 'currentVersion', 'revision', 'status', 'sentDate', 'approvedDate', 'approvedBy', 'fileUrl', 'lastModificationNote', 'notes', 'salesOrderId', 'orderNumber', 'lineItemId', 'lineItemDescription', 'updatedAt'])
             ) ||
             (

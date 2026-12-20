@@ -13,6 +13,8 @@ import {
   PrintHeader,
   PrintPaperModeToolbarControls,
   PrintSettingsModal,
+  PrintStamp,
+  PrintWatermark,
   resolvePrintSettings,
 } from './PrintBrandChrome';
 
@@ -53,10 +55,11 @@ export function SalesOrderPrintModal({
     .filter(({ item }) => Boolean(item.technicalOffer));
 
   const [paperMode, setPaperMode] = useState<PrintPaperMode>(brand.defaultPaperMode ?? 'colored');
-  const [topMm, setTopMm] = useState<number>(brand.preprintedTopMm ?? 34);
-  const [bottomMm, setBottomMm] = useState<number>(brand.preprintedBottomMm ?? 22);
+  const [topMm, setTopMm] = useState<number>(brand.preprintedTopMm ?? 38);
+  const [bottomMm, setBottomMm] = useState<number>(brand.preprintedBottomMm ?? 35);
   const [hidePrices, setHidePrices] = useState(true);
   const [includeTechOffers, setIncludeTechOffers] = useState(false);
+  const [includeStamp, setIncludeStamp] = useState(true);
   const [showBrandSettings, setShowBrandSettings] = useState(false);
 
   const isColored = paperMode === 'colored';
@@ -102,7 +105,7 @@ export function SalesOrderPrintModal({
               <button
                 type="button"
                 onClick={() => window.print()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#1f2c78] rounded-lg hover:bg-[#192363] cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#2d3194] rounded-lg hover:bg-[#23277a] cursor-pointer whitespace-nowrap shrink-0"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>طباعة / حفظ PDF</span>
@@ -139,18 +142,26 @@ export function SalesOrderPrintModal({
                 <span>إرفاق العروض الفنية ({techItems.length})</span>
               </label>
             )}
+            <label className="inline-flex items-center gap-1.5 text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeStamp}
+                onChange={(e) => setIncludeStamp(e.target.checked)}
+                className="rounded border-slate-300 text-blue-700"
+              />
+              <span>إظهار ختم الشركة</span>
+            </label>
           </div>
         </div>
 
         {/* Pages Stack */}
         <div className="print-pages-stack p-5 flex flex-col items-center gap-6 bg-slate-200/70">
           {/* MAIN SALES ORDER SHEET (ME-TS-306.1) */}
-          <section className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-6 flex flex-col justify-between shadow-sm">
-            <div>
-              {paperMode === 'preprinted' && (
-                <PrintHeader settings={brand} paperMode="preprinted" topMm={topMm} />
-              )}
+          <section className="print-page relative w-full max-w-[210mm] min-h-[296mm] bg-white border border-slate-300 flex flex-col justify-between shadow-sm overflow-hidden">
+            <PrintWatermark paperMode={paperMode} />
+            <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
 
+            <div className="relative z-10 flex-1 px-7 py-2">
               <div className="relative">
                 {/* Decorative Top-Left Package & Checklist Emblem (matching Sales Order sheet) */}
                 <div className="w-28 h-20 absolute top-0 left-0 pointer-events-none select-none z-10">
@@ -202,7 +213,7 @@ export function SalesOrderPrintModal({
                       <td className="border-0" />
                       <td
                         className={`border border-slate-900 px-3 py-1.5 text-center text-[18px] font-extrabold ${
-                          isColored ? 'bg-[#e6e1d5] text-[#1f2c78]' : 'bg-slate-100 text-slate-900'
+                          isColored ? 'bg-[#e6e1d5] text-[#2d3194]' : 'bg-slate-100 text-slate-900'
                         }`}
                       >
                         أمر بيع
@@ -232,7 +243,7 @@ export function SalesOrderPrintModal({
                     </tr>
 
                     {/* Blue Banner: أمر البيع (حسب التسمية الجديدة) */}
-                    <tr className={isColored ? 'bg-[#1f2c78] text-white' : 'bg-slate-100 text-slate-900'}>
+                    <tr className={isColored ? 'bg-[#2d3194] text-white' : 'bg-slate-100 text-slate-900'}>
                       <td className="border border-slate-900 px-2.5 py-2 text-center font-extrabold leading-snug text-[13px]">
                         <div>أمر البيع</div>
                         <div className="text-[11.5px]">(حسب التسمية الجديدة)</div>
@@ -356,7 +367,7 @@ export function SalesOrderPrintModal({
                   <div className="mt-3 border border-slate-900 bg-slate-50 px-4 py-2 flex items-center justify-between text-[12px] font-bold font-mono tabular-nums">
                     <span>الإجمالي قبل الضريبة: {formatMoney(order.subtotal, order.currency)}</span>
                     <span>الضريبة ({order.taxRate}%)</span>
-                    <span className="text-[#1f2c78]">
+                    <span className="text-[#2d3194]">
                       الإجمالي النهائي: {formatMoney(order.totalAmount, order.currency)}
                     </span>
                   </div>
@@ -387,12 +398,16 @@ export function SalesOrderPrintModal({
                     </tr>
                   </tbody>
                 </table>
+
+                {includeStamp && (
+                  <div className="mt-4 flex justify-end pl-4">
+                    <PrintStamp settings={brand} paperMode={paperMode} />
+                  </div>
+                )}
               </div>
             </div>
 
-            {paperMode === 'preprinted' && (
-              <PrintFooter settings={brand} paperMode="preprinted" bottomMm={bottomMm} />
-            )}
+            <PrintFooter settings={brand} paperMode={paperMode} bottomMm={bottomMm} />
           </section>
 
           {/* OPTIONAL ATTACHED TECHNICAL OFFER PAGES */}
@@ -403,15 +418,16 @@ export function SalesOrderPrintModal({
               return (
                 <section
                   key={item.id}
-                  className="print-page w-full max-w-[210mm] min-h-[282mm] bg-white border border-slate-300 p-6 flex flex-col justify-between shadow-sm"
+                  className="print-page relative w-full max-w-[210mm] min-h-[296mm] bg-white border border-slate-300 flex flex-col justify-between shadow-sm overflow-hidden"
                 >
-                  <div>
-                    <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
+                  <PrintWatermark paperMode={paperMode} />
+                  <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
+                  <div className="relative z-10 flex-1 px-7 py-2">
                     <h2
                       dir="ltr"
-                      className={`text-center text-[18px] font-extrabold underline underline-offset-4 mt-1.5 mb-3 ${
+                      className={`text-center text-[18px] font-extrabold underline underline-offset-4 mt-1 mb-3 ${
                         isColored
-                          ? 'text-[#1f2c78] decoration-[#eab308]'
+                          ? 'text-[#2d3194] decoration-[#e67819]'
                           : 'text-slate-900 decoration-slate-900'
                       }`}
                     >
@@ -422,7 +438,7 @@ export function SalesOrderPrintModal({
                       <thead>
                         <tr
                           className={`font-bold ${
-                            isColored ? 'bg-[#1f2c78] text-white' : 'bg-slate-100 text-slate-900'
+                            isColored ? 'bg-[#2d3194] text-white' : 'bg-slate-100 text-slate-900'
                           }`}
                         >
                           <th className="border border-slate-900 py-1.5 px-2 w-14 text-center">Item</th>
@@ -493,7 +509,7 @@ export function SalesOrderPrintModal({
                             className={`text-[11px] ${
                               bRow.isHeader
                                 ? isColored
-                                  ? 'bg-[#efeae4] font-extrabold text-[#1f2c78]'
+                                  ? 'bg-[#efeae4] font-extrabold text-[#2d3194]'
                                   : 'bg-slate-100 font-extrabold text-slate-900'
                                 : 'bg-white'
                             }`}
@@ -528,8 +544,8 @@ export function SalesOrderPrintModal({
           currentSettings={workspace.printSettings}
           onSaved={(saved) => {
             setPaperMode(saved.defaultPaperMode ?? 'colored');
-            setTopMm(saved.preprintedTopMm ?? 34);
-            setBottomMm(saved.preprintedBottomMm ?? 22);
+            setTopMm(saved.preprintedTopMm ?? 38);
+            setBottomMm(saved.preprintedBottomMm ?? 35);
             onNotify('تم تحديث بيانات الترويسة وإعدادات الورق');
           }}
           onClose={() => setShowBrandSettings(false)}

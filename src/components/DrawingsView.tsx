@@ -346,7 +346,14 @@ export function DrawingsView({
       }
       setShowModal(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'تعذر حفظ الرسم الهندسي');
+      const msg = err instanceof Error ? err.message : 'تعذر حفظ الرسم الهندسي';
+      if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+        setError(
+          'تعذر حفظ الرسم الهندسي بسبب عدم توفر صلاحية «إدارة الرسومات المرسلة والمعتمدة» لحسابك في قاعدة البيانات أو عدم تطابق بيانات المستند المرتبط. يرجى مراجعة مدير النظام للتأكد من تفعيل الصلاحية ثم إعادة المحاولة.'
+        );
+      } else {
+        setError(msg);
+      }
     } finally {
       setSaving(false);
     }

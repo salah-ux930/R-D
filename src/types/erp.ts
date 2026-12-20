@@ -194,8 +194,8 @@ export const DEFAULT_PRINT_SETTINGS: PrintBrandingSettings = {
   salesOrderIssueNo: 'Issue No.1',
   stampLabel: 'شركة ميريكو أليكتريك',
   defaultPaperMode: 'colored',
-  preprintedTopMm: 34,
-  preprintedBottomMm: 22,
+  preprintedTopMm: 38,
+  preprintedBottomMm: 35,
   showCoverShowcase: true,
 };
 
