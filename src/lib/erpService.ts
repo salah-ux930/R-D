@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   getDocsFromServer,
   limit,
@@ -1349,6 +1350,104 @@ export async function recordCustomerPayment(
 // ============================================================================
 // Quotations & Revisions
 // ============================================================================
+async function diagnoseQuotationCreate(
+  workspaceId: string,
+  user: User,
+  payload: Record<string, unknown>,
+  rawError: unknown
+): Promise<unknown> {
+  const errMsg = rawError instanceof Error ? rawError.message : String(rawError);
+  if (!errMsg.includes('Missing or insufficient permissions') && !errMsg.includes('permission-denied')) {
+    return rawError;
+  }
+
+  const parts: string[] = [];
+  try {
+    const idToken = await user.getIdTokenResult();
+    parts.push(`prov=${String(idToken.signInProvider || 'none')}`);
+    parts.push(`ver=${String(Boolean(idToken.claims.email_verified))}`);
+  } catch {
+    parts.push('tok=err');
+  }
+
+  try {
+    const memSnap = await getDocFromServer(doc(db, 'workspaces', workspaceId, 'members', user.uid));
+    if (!memSnap.exists()) {
+      parts.push('mem=MISSING');
+    } else {
+      const m = memSnap.data() as Record<string, unknown>;
+      const perms = (m.permissions && typeof m.permissions === 'object'
+        ? m.permissions
+        : {}) as Record<string, unknown>;
+      parts.push(`mem=ok`);
+      parts.push(`act=${String(m.active)}`);
+      parts.push(`role=${String(m.role)}`);
+      parts.push(`qPerm=${String(perms.canCreateEditQuotes)}`);
+    }
+  } catch (e) {
+    parts.push(`mem=ERR(${e instanceof Error ? e.message.slice(0, 30) : 'fail'})`);
+  }
+
+  try {
+    const custId = String(payload.customerId || '');
+    const custSnap = await getDocFromServer(doc(db, 'workspaces', workspaceId, 'customers', custId));
+    parts.push(`cust=${custSnap.exists() ? 'ok' : 'MISSING'}`);
+  } catch {
+    parts.push('cust=ERR');
+  }
+
+  const bad: string[] = [];
+  const idRe = /^[a-zA-Z0-9_-]{1,128}$/;
+  const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+  const strBad = (k: string, min: number, max: number) => {
+    const v = payload[k];
+    if (typeof v !== 'string' || v.length < min || v.length > max) {
+      bad.push(`${k}(${typeof v}:${typeof v === 'string' ? v.length : String(v)})`);
+    }
+  };
+  if (!idRe.test(String(payload.workspaceId || ''))) bad.push('workspaceId');
+  strBad('quoteNumber', 1, 40);
+  if (!Number.isInteger(payload.currentVersion) || Number(payload.currentVersion) < 1) bad.push('currentVersion');
+  if (!idRe.test(String(payload.customerId || ''))) bad.push(`customerId(${String(payload.customerId)})`);
+  strBad('customerCode', 1, 40);
+  strBad('customerName', 1, 160);
+  strBad('customerPhone', 0, 40);
+  strBad('customerFax', 0, 40);
+  strBad('customerEmail', 0, 160);
+  strBad('projectId', 0, 128);
+  strBad('projectName', 1, 180);
+  strBad('attentionTo', 1, 120);
+  strBad('salesRepName', 1, 120);
+  if (!['EGP', 'SAR', 'USD', 'EUR'].includes(String(payload.currency))) bad.push(`currency(${String(payload.currency)})`);
+  if (!dateRe.test(String(payload.issueDate || ''))) bad.push(`issueDate(${String(payload.issueDate)})`);
+  if (!Number.isInteger(payload.validityDays) || Number(payload.validityDays) < 1 || Number(payload.validityDays) > 3650) bad.push(`validityDays(${String(payload.validityDays)})`);
+  if (!dateRe.test(String(payload.expiryDate || ''))) bad.push(`expiryDate(${String(payload.expiryDate)})`);
+  if (!['draft', 'sent', 'approved', 'rejected', 'expired', 'converted'].includes(String(payload.status))) bad.push(`status(${String(payload.status)})`);
+  const items = Array.isArray(payload.items) ? (payload.items as Record<string, unknown>[]) : [];
+  if (items.length < 1 || items.length > 100) bad.push(`items.len(${items.length})`);
+  else {
+    const it0 = items[0];
+    if (typeof it0.description !== 'string' || it0.description.length < 1 || it0.description.length > 240) bad.push('items[0].desc');
+    if (typeof it0.quantity !== 'number' || !(it0.quantity > 0)) bad.push(`items[0].qty(${String(it0.quantity)})`);
+    if (typeof it0.unitPrice !== 'number' || !(it0.unitPrice >= 0)) bad.push(`items[0].price(${String(it0.unitPrice)})`);
+    if (typeof it0.total !== 'number' || !(it0.total >= 0)) bad.push(`items[0].total(${String(it0.total)})`);
+  }
+  if (typeof payload.subtotal !== 'number' || !(payload.subtotal >= 0)) bad.push(`subtotal(${String(payload.subtotal)})`);
+  if (typeof payload.taxRate !== 'number' || !(payload.taxRate >= 0 && payload.taxRate <= 100)) bad.push(`taxRate(${String(payload.taxRate)})`);
+  if (typeof payload.totalAmount !== 'number' || !(payload.totalAmount >= 0)) bad.push(`totalAmount(${String(payload.totalAmount)})`);
+  if (!Array.isArray(payload.generalTerms) || payload.generalTerms.length > 25) bad.push('generalTerms');
+  strBad('lastModificationNote', 0, 500);
+  strBad('notes', 0, 1000);
+  strBad('convertedOrderId', 0, 128);
+  if (!idRe.test(String(payload.createdBy || ''))) bad.push('createdBy');
+  strBad('createdByName', 1, 120);
+  strBad('createdByEmail', 3, 160);
+  if (bad.length > 0) parts.push(`bad=${bad.join(';')}`);
+  else parts.push('bad=none');
+
+  return new Error(`${errMsg} ||DIAG:${parts.join(', ')}`);
+}
+
 export async function createQuotation(
   workspaceId: string,
   user: User,
@@ -1387,40 +1486,42 @@ export async function createQuotation(
   const revPath = `workspaces/${workspaceId}/quotations/${id}/revisions/${revId}`;
   let currentPath = quotePath;
 
+  const quotePayload = {
+    workspaceId,
+    quoteNumber: clampStr(input.quoteNumber, 40) || id.toUpperCase(),
+    currentVersion: 1,
+    customerId: input.customer.id,
+    customerCode: clampStr(input.customer.code, 40) || sanitizeCode(input.customer.id, 'CUST'),
+    customerName: clampStr(input.customer.name, 160) || 'عميل',
+    customerPhone: clampStr(input.customerPhone ?? input.customer.phone, 40),
+    customerFax: clampStr(input.customerFax, 40),
+    customerEmail: clampStr(input.customerEmail ?? input.customer.email, 160),
+    projectId: clampStr(input.projectId, 128),
+    projectName: clampStr(input.projectName, 180) || 'مشروع',
+    attentionTo: clampStr(input.attentionTo, 120) || 'السادة المحترمين',
+    salesRepName: clampStr(input.salesRepName || input.customer.salesRepName || actor.name, 120) || actor.name,
+    currency: input.currency,
+    issueDate,
+    validityDays,
+    expiryDate,
+    status: input.status,
+    items,
+    subtotal,
+    taxRate,
+    totalAmount,
+    generalTerms,
+    lastModificationNote: 'الإصدار الأول للعرض',
+    notes: clampStr(input.notes, 1000),
+    convertedOrderId: '',
+    createdBy: actor.uid,
+    createdByName: actor.name,
+    createdByEmail: actor.email,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    await setDoc(doc(db, quotePath), {
-      workspaceId,
-      quoteNumber: clampStr(input.quoteNumber, 40) || id.toUpperCase(),
-      currentVersion: 1,
-      customerId: input.customer.id,
-      customerCode: clampStr(input.customer.code, 40) || sanitizeCode(input.customer.id, 'CUST'),
-      customerName: clampStr(input.customer.name, 160) || 'عميل',
-      customerPhone: clampStr(input.customerPhone ?? input.customer.phone, 40),
-      customerFax: clampStr(input.customerFax, 40),
-      customerEmail: clampStr(input.customerEmail ?? input.customer.email, 160),
-      projectId: clampStr(input.projectId, 128),
-      projectName: clampStr(input.projectName, 180) || 'مشروع',
-      attentionTo: clampStr(input.attentionTo, 120) || 'السادة المحترمين',
-      salesRepName: clampStr(input.salesRepName || input.customer.salesRepName || actor.name, 120) || actor.name,
-      currency: input.currency,
-      issueDate,
-      validityDays,
-      expiryDate,
-      status: input.status,
-      items,
-      subtotal,
-      taxRate,
-      totalAmount,
-      generalTerms,
-      lastModificationNote: 'الإصدار الأول للعرض',
-      notes: clampStr(input.notes, 1000),
-      convertedOrderId: '',
-      createdBy: actor.uid,
-      createdByName: actor.name,
-      createdByEmail: actor.email,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await setDoc(doc(db, quotePath), quotePayload);
 
     currentPath = revPath;
     await setDoc(doc(db, revPath), {
@@ -1450,7 +1551,11 @@ export async function createQuotation(
 
     return id;
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, currentPath);
+    const enriched =
+      currentPath === quotePath
+        ? await diagnoseQuotationCreate(workspaceId, user, quotePayload, error)
+        : error;
+    handleFirestoreError(enriched, OperationType.CREATE, currentPath);
   }
 }
 

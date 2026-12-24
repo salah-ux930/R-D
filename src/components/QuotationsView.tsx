@@ -497,6 +497,7 @@ export function QuotationsView({
         let diag = '';
         try {
           const parsed = JSON.parse(msg) as {
+            error?: string;
             operationType?: string;
             path?: string | null;
             authInfo?: { email?: string | null; userId?: string | null };
@@ -504,7 +505,9 @@ export function QuotationsView({
           const op = parsed.operationType || 'write';
           const p = parsed.path || '';
           const who = parsed.authInfo?.email || parsed.authInfo?.userId || '';
-          diag = p ? ` [العملية: ${op} | المسار: ${p}${who ? ` | الحساب: ${who}` : ''}]` : '';
+          const diagIdx = parsed.error ? parsed.error.indexOf('||DIAG:') : -1;
+          const extra = diagIdx >= 0 && parsed.error ? ` | فحص: ${parsed.error.slice(diagIdx + 7)}` : '';
+          diag = p ? ` [العملية: ${op} | المسار: ${p}${who ? ` | الحساب: ${who}` : ''}${extra}]` : '';
         } catch {
           // Ignore non-JSON errors
         }
