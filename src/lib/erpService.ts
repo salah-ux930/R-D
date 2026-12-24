@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  getDocsFromServer,
   limit,
   orderBy,
   query,
@@ -84,6 +85,21 @@ function actorInfo(user: User) {
   const rawName = user.displayName || formatLoginHandle(email) || 'مستخدم';
   const name = clampStr(rawName, 120) || 'مستخدم';
   return { uid: user.uid, name, email };
+}
+
+function normalizePermissions(p?: Partial<PermissionMatrix> | null): PermissionMatrix {
+  return {
+    canManageUsers: Boolean(p?.canManageUsers),
+    canManageStages: Boolean(p?.canManageStages),
+    canManageCustomers: Boolean(p?.canManageCustomers),
+    canCreateEditQuotes: Boolean(p?.canCreateEditQuotes),
+    canApproveQuotes: Boolean(p?.canApproveQuotes),
+    canCreateEditOrders: Boolean(p?.canCreateEditOrders),
+    canManageDrawings: Boolean(p?.canManageDrawings),
+    canManageInspections: Boolean(p?.canManageInspections),
+    canRecordPayments: Boolean(p?.canRecordPayments),
+    canDeleteRecords: Boolean(p?.canDeleteRecords),
+  };
 }
 
 function arePermissionsEqual(a?: Partial<PermissionMatrix> | null, b?: Partial<PermissionMatrix> | null): boolean {
@@ -413,7 +429,7 @@ function isTransientOfflineError(err: unknown): boolean {
   );
 }
 
-async function withNetworkRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T> {
+async function withNetworkRetry<T>(fn: () => Promise<T>, retries = 4): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -424,7 +440,7 @@ async function withNetworkRetry<T>(fn: () => Promise<T>, retries = 2): Promise<T
         throw err;
       }
       await ensureFirestoreOnline();
-      await new Promise((resolve) => setTimeout(resolve, 900 * (attempt + 1)));
+      await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
     }
   }
   throw lastError;
@@ -446,13 +462,18 @@ export async function bootstrapWorkspaceForUser(user: User): Promise<{
       limit(5)
     );
     const accessSnap = await withNetworkRetry(async () => {
-      const snap = await getDocs(accessQuery);
-      if (snap.empty && snap.metadata.fromCache) {
-        throw Object.assign(new Error('Failed to get document because the client is offline.'), {
-          code: 'unavailable',
-        });
+      try {
+        return await getDocsFromServer(accessQuery);
+      } catch (serverErr) {
+        if (isTransientOfflineError(serverErr)) {
+          throw serverErr;
+        }
+        const snap = await getDocs(accessQuery);
+        if (snap.empty && snap.metadata.fromCache) {
+          throw serverErr;
+        }
+        return snap;
       }
-      return snap;
     });
     if (!accessSnap.empty) {
       const firstActive = accessSnap.docs.find((d) => d.data().active === true) || accessSnap.docs[0];
@@ -842,6 +863,7 @@ export async function createPreRegisteredUser(
 
   const accessId = makeId('acc');
   const displayName = clampStr(input.displayName || username, 120);
+  const normalizedPerms = normalizePermissions(input.permissions);
   try {
     await setDoc(doc(db, 'workspaceAccess', accessId), {
       workspaceId: workspace.id,
@@ -851,7 +873,7 @@ export async function createPreRegisteredUser(
       username,
       displayName,
       role: input.role,
-      permissions: input.permissions,
+      permissions: normalizedPerms,
       active: true,
       invitedBy: adminUser.uid,
       invitedByName: actor.name,
@@ -868,7 +890,7 @@ export async function createPreRegisteredUser(
       username,
       displayName,
       role: input.role,
-      permissions: input.permissions,
+      permissions: normalizedPerms,
       active: true,
       accessId,
       createdAt: serverTimestamp(),
@@ -950,13 +972,14 @@ export async function updateMemberAndAccessPermissions(
   const cleanName = clampStr(input.displayName, 120);
   const accessIdToSync = input.accessDoc?.id || input.memberDoc?.accessId || '';
   const targetMemberId = input.memberDoc?.id || input.accessDoc?.claimedUid || '';
+  const normalizedPerms = normalizePermissions(input.permissions);
 
   try {
     if (accessIdToSync) {
       await updateDoc(doc(db, 'workspaceAccess', accessIdToSync), {
         displayName: cleanName,
         role: input.role,
-        permissions: input.permissions,
+        permissions: normalizedPerms,
         active: input.active,
         updatedAt: serverTimestamp(),
       });
@@ -968,7 +991,7 @@ export async function updateMemberAndAccessPermissions(
         await updateDoc(memberRef, {
           displayName: cleanName,
           role: input.role,
-          permissions: input.permissions,
+          permissions: normalizedPerms,
           active: input.active,
           ...(accessIdToSync ? { accessId: accessIdToSync } : {}),
           updatedAt: serverTimestamp(),
@@ -983,7 +1006,7 @@ export async function updateMemberAndAccessPermissions(
           username: clampStr(input.accessDoc.username || formatLoginHandle(emailLower), 60),
           displayName: cleanName || formatLoginHandle(emailLower),
           role: input.role,
-          permissions: input.permissions,
+          permissions: normalizedPerms,
           active: input.active,
           accessId: input.accessDoc.id,
           createdAt: serverTimestamp(),
@@ -1376,9 +1399,9 @@ export async function createQuotation(
       customerFax: clampStr(input.customerFax, 40),
       customerEmail: clampStr(input.customerEmail ?? input.customer.email, 160),
       projectId: clampStr(input.projectId, 128),
-      projectName: clampStr(input.projectName, 180),
-      attentionTo: clampStr(input.attentionTo, 120),
-      salesRepName: clampStr(input.salesRepName || input.customer.salesRepName || actor.name, 120),
+      projectName: clampStr(input.projectName, 180) || 'مشروع',
+      attentionTo: clampStr(input.attentionTo, 120) || 'السادة المحترمين',
+      salesRepName: clampStr(input.salesRepName || input.customer.salesRepName || actor.name, 120) || actor.name,
       currency: input.currency,
       issueDate,
       validityDays,
@@ -1455,16 +1478,25 @@ export async function createQuotationRevision(
   }
 ): Promise<void> {
   const actor = actorInfo(user);
-  const nextVersion = quotation.currentVersion + 1;
+  const currentVersionSafe = Math.min(1000, Math.max(1, Math.round(Number(quotation.currentVersion) || 1)));
+  const nextVersion = Math.min(1000, currentVersionSafe + 1);
   const items = sanitizeLineItems(input.items);
   const subtotal = Number(items.reduce((s, it) => s + it.total, 0).toFixed(2));
   const taxRate = Math.min(100, Math.max(0, Number(input.taxRate) || 0));
   const totalAmount = Number((subtotal * (1 + taxRate / 100)).toFixed(2));
   const validityDays = Math.min(3650, Math.max(1, Math.round(Number(input.validityDays) || 15)));
-  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(input.issueDate) ? input.issueDate : quotation.issueDate;
+  const issueDate = /^\d{4}-\d{2}-\d{2}$/.test(input.issueDate)
+    ? input.issueDate
+    : /^\d{4}-\d{2}-\d{2}$/.test(quotation.issueDate)
+    ? quotation.issueDate
+    : todayISO();
   const expiryDate = addDaysISO(issueDate, validityDays);
   const generalTerms = sanitizeGeneralTerms(input.generalTerms ?? quotation.generalTerms);
   const path = `workspaces/${workspaceId}/quotations/${quotation.id}`;
+  const revId = makeId('qrev');
+  const revPath = `workspaces/${workspaceId}/quotations/${quotation.id}/revisions/${revId}`;
+  let currentPath = path;
+  let currentOp: OperationType = OperationType.UPDATE;
 
   try {
     await updateDoc(doc(db, path), {
@@ -1473,9 +1505,9 @@ export async function createQuotationRevision(
       customerFax: clampStr(input.customerFax, 40),
       customerEmail: clampStr(input.customerEmail, 160),
       projectId: clampStr(input.projectId, 128),
-      projectName: clampStr(input.projectName, 180),
-      attentionTo: clampStr(input.attentionTo, 120),
-      salesRepName: clampStr(input.salesRepName, 120),
+      projectName: clampStr(input.projectName || quotation.projectName, 180) || 'مشروع',
+      attentionTo: clampStr(input.attentionTo || quotation.attentionTo, 120) || 'السادة المحترمين',
+      salesRepName: clampStr(input.salesRepName || quotation.salesRepName || actor.name, 120) || actor.name,
       currency: input.currency,
       issueDate,
       validityDays,
@@ -1491,25 +1523,24 @@ export async function createQuotationRevision(
       updatedAt: serverTimestamp(),
     });
 
-    await setDoc(
-      doc(db, 'workspaces', workspaceId, 'quotations', quotation.id, 'revisions', makeId('qrev')),
-      {
-        workspaceId,
-        quotationId: quotation.id,
-        versionNumber: nextVersion,
-        changeReason: clampStr(input.changeReason || `تعديل الإصدار رقم ${nextVersion}`, 500),
-        items,
-        subtotal,
-        taxRate,
-        totalAmount,
-        validityDays,
-        expiryDate,
-        editedBy: actor.uid,
-        editedByName: actor.name,
-        editedByEmail: actor.email,
-        createdAt: serverTimestamp(),
-      }
-    );
+    currentPath = revPath;
+    currentOp = OperationType.CREATE;
+    await setDoc(doc(db, revPath), {
+      workspaceId,
+      quotationId: quotation.id,
+      versionNumber: nextVersion,
+      changeReason: clampStr(input.changeReason || `تعديل الإصدار رقم ${nextVersion}`, 500) || `تعديل الإصدار رقم ${nextVersion}`,
+      items,
+      subtotal,
+      taxRate,
+      totalAmount,
+      validityDays,
+      expiryDate,
+      editedBy: actor.uid,
+      editedByName: actor.name,
+      editedByEmail: actor.email,
+      createdAt: serverTimestamp(),
+    });
 
     await recordActivityLog(workspaceId, user, {
       entityType: 'quotation',
@@ -1519,7 +1550,7 @@ export async function createQuotationRevision(
       details: `${clampStr(input.changeReason, 220)} · الإجمالي ${totalAmount} ${input.currency}`,
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleFirestoreError(error, currentOp, currentPath);
   }
 }
 

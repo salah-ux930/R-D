@@ -315,7 +315,13 @@ export function QuotationsView({
     setCurrency(q.currency);
     setIssueDate(q.issueDate);
     setValidityDays(q.validityDays);
-    setStatus(canApproveQuotes ? q.status : q.status === 'approved' ? 'sent' : q.status);
+    setStatus(
+      canApproveQuotes
+        ? q.status
+        : q.status === 'approved' || q.status === 'rejected' || q.status === 'converted'
+        ? 'sent'
+        : q.status
+    );
     setTaxRate(q.taxRate);
     setItems(q.items.map((it) => ({ ...it, technicalOffer: cloneTechOffer(it.technicalOffer) })));
     setGeneralTerms(
@@ -437,6 +443,12 @@ export function QuotationsView({
     setError(null);
     try {
       if (revisingQuote) {
+        const safeStatus: QuotationStatus =
+          canApproveQuotes && (status === 'approved' || status === 'rejected')
+            ? status
+            : status === 'draft' || status === 'sent' || status === 'expired'
+            ? status
+            : 'sent';
         await createQuotationRevision(workspaceId, user, revisingQuote, {
           customerPhone,
           customerFax,
@@ -448,7 +460,7 @@ export function QuotationsView({
           currency,
           issueDate,
           validityDays,
-          status: status === 'converted' ? 'sent' : status,
+          status: safeStatus,
           items,
           taxRate,
           generalTerms,
@@ -482,8 +494,22 @@ export function QuotationsView({
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'تعذر حفظ عرض السعر';
       if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+        let diag = '';
+        try {
+          const parsed = JSON.parse(msg) as {
+            operationType?: string;
+            path?: string | null;
+            authInfo?: { email?: string | null; userId?: string | null };
+          };
+          const op = parsed.operationType || 'write';
+          const p = parsed.path || '';
+          const who = parsed.authInfo?.email || parsed.authInfo?.userId || '';
+          diag = p ? ` [العملية: ${op} | المسار: ${p}${who ? ` | الحساب: ${who}` : ''}]` : '';
+        } catch {
+          // Ignore non-JSON errors
+        }
         setError(
-          'تعذر حفظ عرض السعر بسبب عدم توفر صلاحية «إنشاء وتعديل عروض الأسعار» لحسابك في قاعدة البيانات أو عدم تطابق بيانات الحقول. يرجى مراجعة مدير النظام للتأكد من تفعيل الصلاحية ثم إعادة المحاولة.'
+          `تعذر حفظ عرض السعر بسبب عدم توفر صلاحية «إنشاء وتعديل عروض الأسعار» لحسابك في قاعدة البيانات أو عدم تطابق بيانات الحقول. يرجى مراجعة مدير النظام للتأكد من تفعيل الصلاحية ثم إعادة المحاولة.${diag}`
         );
       } else {
         setError(msg);
