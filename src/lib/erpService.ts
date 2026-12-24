@@ -1380,9 +1380,9 @@ async function diagnoseQuotationCreate(
         ? m.permissions
         : {}) as Record<string, unknown>;
       parts.push(`mem=ok`);
-      parts.push(`act=${String(m.active)}`);
+      parts.push(`act=${typeof m.active}:${String(m.active)}`);
       parts.push(`role=${String(m.role)}`);
-      parts.push(`qPerm=${String(perms.canCreateEditQuotes)}`);
+      parts.push(`qPerm=${typeof perms.canCreateEditQuotes}:${String(perms.canCreateEditQuotes)}`);
     }
   } catch (e) {
     parts.push(`mem=ERR(${e instanceof Error ? e.message.slice(0, 30) : 'fail'})`);
@@ -1427,6 +1427,9 @@ async function diagnoseQuotationCreate(
   if (items.length < 1 || items.length > 100) bad.push(`items.len(${items.length})`);
   else {
     const it0 = items[0];
+    for (const rk of ['id', 'description', 'unit', 'quantity', 'unitPrice', 'total']) {
+      if (!(rk in it0)) bad.push(`items[0].missing:${rk}`);
+    }
     if (typeof it0.description !== 'string' || it0.description.length < 1 || it0.description.length > 240) bad.push('items[0].desc');
     if (typeof it0.quantity !== 'number' || !(it0.quantity > 0)) bad.push(`items[0].qty(${String(it0.quantity)})`);
     if (typeof it0.unitPrice !== 'number' || !(it0.unitPrice >= 0)) bad.push(`items[0].price(${String(it0.unitPrice)})`);
