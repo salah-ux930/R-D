@@ -159,6 +159,138 @@ export function formatLoginHandle(email?: string | null, username?: string | nul
 
 export type PrintPaperMode = 'colored' | 'preprinted';
 
+export type PrintDocType = 'quotation' | 'technicalOffer' | 'salesOrder' | 'inspection';
+
+export type PrintFontFamily = 'ibm_plex' | 'cairo' | 'tajawal' | 'readex_pro' | 'amiri';
+
+export const PRINT_FONT_OPTIONS: {
+  id: PrintFontFamily;
+  label: string;
+  cssFamily: string;
+  weights: number[];
+}[] = [
+  {
+    id: 'ibm_plex',
+    label: 'IBM Plex Sans Arabic (الافتراضي)',
+    cssFamily: '"IBM Plex Sans Arabic", "Plus Jakarta Sans", system-ui, sans-serif',
+    weights: [400, 500, 600, 700],
+  },
+  {
+    id: 'cairo',
+    label: 'Cairo (كايرو)',
+    cssFamily: '"Cairo", "IBM Plex Sans Arabic", system-ui, sans-serif',
+    weights: [400, 500, 600, 700, 800],
+  },
+  {
+    id: 'tajawal',
+    label: 'Tajawal (تجوال)',
+    cssFamily: '"Tajawal", "IBM Plex Sans Arabic", system-ui, sans-serif',
+    weights: [400, 500, 700, 800],
+  },
+  {
+    id: 'readex_pro',
+    label: 'Readex Pro (ريديكس)',
+    cssFamily: '"Readex Pro", "IBM Plex Sans Arabic", system-ui, sans-serif',
+    weights: [400, 500, 600, 700],
+  },
+  {
+    id: 'amiri',
+    label: 'Amiri (أميري كلاسيك)',
+    cssFamily: '"Amiri", Georgia, serif',
+    weights: [400, 700],
+  },
+];
+
+export const PRINT_WEIGHT_OPTIONS: { value: 400 | 500 | 600 | 700 | 800; label: string }[] = [
+  { value: 400, label: 'عادي (400)' },
+  { value: 500, label: 'متوسط (500)' },
+  { value: 600, label: 'شبه عريض (600)' },
+  { value: 700, label: 'عريض (700)' },
+  { value: 800, label: 'سميك جداً (800)' },
+];
+
+export interface PrintTypographySettings {
+  fontFamily: PrintFontFamily;
+  fontWeight: 400 | 500 | 600 | 700 | 800;
+  baseFontSizePx: number;
+  tableFontSizePx: number;
+  headingFontSizePx: number;
+  lineHeight: number;
+}
+
+export const DEFAULT_PRINT_TYPOGRAPHY: PrintTypographySettings = {
+  fontFamily: 'ibm_plex',
+  fontWeight: 500,
+  baseFontSizePx: 12,
+  tableFontSizePx: 11.5,
+  headingFontSizePx: 20,
+  lineHeight: 1.5,
+};
+
+export type CoverImageSlotId = 'disconnector' | 'overhead' | 'tower' | 'poles' | 'switchgear';
+
+export interface PrintCoverImageItem {
+  id: CoverImageSlotId;
+  label: string;
+  url?: string;
+  visible: boolean;
+}
+
+export const DEFAULT_COVER_IMAGES: PrintCoverImageItem[] = [
+  { id: 'disconnector', label: 'مفاتيح الفصل (يمين أعلى)', visible: true },
+  { id: 'overhead', label: 'خطوط التوزيع الهوائية (يسار أعلى)', visible: true },
+  { id: 'tower', label: 'أبراج نقل الطاقة (يمين أسفل)', visible: true },
+  { id: 'poles', label: 'أعمدة الإنارة (الوسط أسفل)', visible: true },
+  { id: 'switchgear', label: 'لوحات التوزيع والـ Switchgear (يسار أسفل)', visible: true },
+];
+
+export interface PrintDocumentOverride {
+  useGlobal: boolean;
+  paperMode?: PrintPaperMode;
+  preprintedTopMm?: number;
+  preprintedBottomMm?: number;
+  showStamp?: boolean;
+  stampWidthPx?: number;
+  stampOpacity?: number;
+  showCoverPage?: boolean;
+  showCoverShowcase?: boolean;
+  hidePricesDefault?: boolean;
+  includeTechOffersDefault?: boolean;
+  customTitle?: string;
+  formCode?: string;
+  typography?: Partial<PrintTypographySettings>;
+}
+
+export const PRINT_DOC_META: Record<
+  PrintDocType,
+  { label: string; description: string; defaultTitle: string; defaultFormCode: string }
+> = {
+  quotation: {
+    label: 'عرض السعر',
+    description: 'صفحة الغلاف والعرض المالي والشروط العامة لعروض الأسعار.',
+    defaultTitle: 'عرض أسعار',
+    defaultFormCode: 'ME-TS-301',
+  },
+  technicalOffer: {
+    label: 'العرض الفني',
+    description: 'صفحات المواصفات الفنية وجداول المكونات (BOM) المرفقة بالعروض أو الأوامر.',
+    defaultTitle: 'العرض الفني',
+    defaultFormCode: 'ME-TS-301-T',
+  },
+  salesOrder: {
+    label: 'أمر البيع',
+    description: 'نموذج التشغيل وأمر البيع للمصنع والمبيعات مع خيارات الأسعار والعروض الفنية.',
+    defaultTitle: 'أمر بيع',
+    defaultFormCode: 'ME-TS-306.1',
+  },
+  inspection: {
+    label: 'محضر الفحص',
+    description: 'تقرير الفحص واختبار الجودة والاستلام الفني للبنود.',
+    defaultTitle: 'محضر فحص واختبار واستلام فني',
+    defaultFormCode: 'ME-QC-401',
+  },
+};
+
 export interface PrintBrandingSettings {
   companyNameAr: string;
   companySubtitleAr: string;
@@ -172,11 +304,20 @@ export interface PrintBrandingSettings {
   quotationFormCode: string;
   salesOrderFormCode: string;
   salesOrderIssueNo: string;
+  inspectionFormCode?: string;
   stampLabel: string;
+  showStamp?: boolean;
+  stampWidthPx?: number;
+  stampOpacity?: number;
+  letterheadImageData?: string;
+  stampImageData?: string;
   defaultPaperMode?: PrintPaperMode;
   preprintedTopMm?: number;
   preprintedBottomMm?: number;
   showCoverShowcase?: boolean;
+  typography?: PrintTypographySettings;
+  coverImages?: PrintCoverImageItem[];
+  perDocument?: Partial<Record<PrintDocType, PrintDocumentOverride>>;
 }
 
 export const DEFAULT_PRINT_SETTINGS: PrintBrandingSettings = {
@@ -192,11 +333,18 @@ export const DEFAULT_PRINT_SETTINGS: PrintBrandingSettings = {
   quotationFormCode: 'ME-TS-301',
   salesOrderFormCode: 'ME-TS-306.1',
   salesOrderIssueNo: 'Issue No.1',
+  inspectionFormCode: 'ME-QC-401',
   stampLabel: 'شركة ميريكو أليكتريك',
+  showStamp: true,
+  stampWidthPx: 170,
+  stampOpacity: 100,
   defaultPaperMode: 'colored',
   preprintedTopMm: 38,
   preprintedBottomMm: 35,
   showCoverShowcase: true,
+  typography: { ...DEFAULT_PRINT_TYPOGRAPHY },
+  coverImages: DEFAULT_COVER_IMAGES.map((item) => ({ ...item })),
+  perDocument: {},
 };
 
 export const DEFAULT_QUOTATION_TERMS: string[] = [

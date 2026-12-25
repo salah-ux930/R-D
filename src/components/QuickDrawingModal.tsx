@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { Copy, Eye, FolderOpen, History, PenTool, Plus, Upload, X } from 'lucide-react';
+import { Copy, ExternalLink, Eye, FolderOpen, History, PenTool, Plus, Upload, X } from 'lucide-react';
 import {
   DRAWING_STATUS_LABELS,
   todayISO,
@@ -18,8 +18,12 @@ import {
 } from '../lib/erpService';
 import {
   copyTextToClipboard,
+  formatStoredFileLabel,
   getLinkedFolderStatus,
-  registerSessionFiles,
+  isLocalFileRef,
+  isPdfPathOrUrl,
+  openSavedFileInNewTab,
+  saveLocalFile,
   subscribeLocalFolderChange,
   type FolderFileEntry,
 } from '../lib/localDrawingsFolder';
@@ -308,17 +312,30 @@ export function QuickDrawingModal({
                   <div className="pt-1 flex flex-wrap items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setPreviewOpen(true)}
+                      onClick={async () => {
+                        const res = await openSavedFileInNewTab(workspaceId, drawing.fileUrl || '');
+                        if (res.status === 'fallback_modal') {
+                          setPreviewOpen(true);
+                        }
+                      }}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-semibold text-white bg-blue-700 rounded hover:bg-blue-800 cursor-pointer"
                     >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>{isPdfPathOrUrl(drawing.fileUrl) ? 'فتح PDF في تاب جديدة' : 'فتح الملف'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewOpen(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-50 cursor-pointer"
+                    >
                       <Eye className="w-3.5 h-3.5" />
-                      <span>فتح / معاينة الرسم</span>
+                      <span>معاينة</span>
                     </button>
                     <button
                       type="button"
                       onClick={async () => {
-                        const ok = await copyTextToClipboard(drawing.fileUrl || '');
-                        if (ok) onNotify('تم نسخ مسار ملف الرسم');
+                        const ok = await copyTextToClipboard(formatStoredFileLabel(drawing.fileUrl));
+                        if (ok) onNotify('تم نسخ اسم/مسار ملف الرسم');
                       }}
                       className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-50 cursor-pointer"
                     >
@@ -326,7 +343,7 @@ export function QuickDrawingModal({
                       <span>نسخ المسار</span>
                     </button>
                     <span className="text-[11px] font-mono text-slate-500 truncate max-w-xs" dir="ltr">
-                      {drawing.fileUrl}
+                      {formatStoredFileLabel(drawing.fileUrl)}
                     </span>
                   </div>
                 )}
@@ -473,11 +490,16 @@ export function QuickDrawingModal({
                         ref={singleFileInputRef}
                         type="file"
                         className="hidden"
-                        onChange={(e) => {
+                        onChange={async (e) => {
                           const picked = e.target.files?.[0];
                           if (!picked) return;
-                          registerSessionFiles(workspaceId, [picked]);
-                          setFileUrl(picked.name);
+                          const saved = await saveLocalFile(workspaceId, picked);
+                          setFileUrl(saved.ref);
+                          onNotify(
+                            saved.persisted
+                              ? `تم حفظ الملف (${saved.fileName}) محلياً على هذا الجهاز وسيظل متاحاً للفتح`
+                              : `تم إرفاق الملف (${saved.fileName}) لهذه الجلسة فقط`
+                          );
                           e.target.value = '';
                         }}
                       />
@@ -491,6 +513,11 @@ export function QuickDrawingModal({
                     placeholder="DWG-101.pdf  أو  \\Server\Drawings\...  أو  https://..."
                     className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-blue-600"
                   />
+                  {isLocalFileRef(fileUrl) && (
+                    <p className="text-[11px] text-emerald-700">
+                      محفوظ محلياً على هذا الجهاز: <span className="font-mono font-semibold" dir="ltr">{formatStoredFileLabel(fileUrl)}</span>
+                    </p>
+                  )}
                   {showFolderPick && folderFiles.length > 0 && (
                     <select
                       value=""

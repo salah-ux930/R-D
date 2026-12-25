@@ -8,6 +8,7 @@ import {
   LogOut,
   PenTool,
   ScrollText,
+  Settings,
   ShoppingBag,
   Users,
   Shield,
@@ -23,7 +24,8 @@ export type NavSection =
   | 'drawings'
   | 'inspections'
   | 'activity'
-  | 'users';
+  | 'users'
+  | 'settings';
 
 interface SidebarProps {
   activeSection: NavSection;
@@ -75,6 +77,7 @@ export function Sidebar({
     { id: 'inspections', label: 'محاضر الفحص', icon: ClipboardCheck, count: counts.inspections, visible: true },
     { id: 'activity', label: 'سجل النشاط والتدقيق', icon: ScrollText, visible: true },
     { id: 'users', label: 'المستخدمون والصلاحيات', icon: Shield, visible: canManageUsers },
+    { id: 'settings', label: 'الإعدادات', icon: Settings, visible: true },
   ];
 
   const roleInfo = ROLE_PRESETS[member.role] || ROLE_PRESETS.custom;

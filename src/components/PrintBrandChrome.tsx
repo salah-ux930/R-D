@@ -1,9 +1,19 @@
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import { Layers, Palette, RotateCcw, X, Zap } from 'lucide-react';
 import {
+  DEFAULT_COVER_IMAGES,
   DEFAULT_PRINT_SETTINGS,
+  DEFAULT_PRINT_TYPOGRAPHY,
+  PRINT_DOC_META,
+  PRINT_FONT_OPTIONS,
+  type CoverImageSlotId,
   type PrintBrandingSettings,
+  type PrintCoverImageItem,
+  type PrintDocType,
+  type PrintDocumentOverride,
+  type PrintFontFamily,
   type PrintPaperMode,
+  type PrintTypographySettings,
 } from '../types/erp';
 import { updateWorkspacePrintSettings } from '../lib/erpService';
 import disconnectorImg from '../assets/images/mereco_disconnector_switch_1797618938008.jpg';
@@ -15,14 +25,263 @@ import switchgearImg from '../assets/images/mereco_switchgear_cabinets_179761894
 export const COMPANY_LETTERHEAD_IMAGE = '/assets/aistudio/image_4688962a.png';
 export const COMPANY_STAMP_IMAGE = '/assets/aistudio/image_a6d4b613.png';
 
+export const DEFAULT_COVER_ASSET_MAP: Record<CoverImageSlotId, string> = {
+  disconnector: disconnectorImg,
+  overhead: overheadLineImg,
+  tower: transmissionTowerImg,
+  poles: lightingPolesImg,
+  switchgear: switchgearImg,
+};
+
+const VALID_WEIGHTS = new Set<number>([400, 500, 600, 700, 800]);
+const VALID_FONT_IDS = new Set<string>(PRINT_FONT_OPTIONS.map((f) => f.id));
+
+function clampNum(val: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function clampWeight(val: unknown, fallback: 400 | 500 | 600 | 700 | 800): 400 | 500 | 600 | 700 | 800 {
+  const n = Number(val);
+  return VALID_WEIGHTS.has(n) ? (n as 400 | 500 | 600 | 700 | 800) : fallback;
+}
+
+export function getPrintFontCss(fontFamily?: PrintFontFamily): string {
+  const found = PRINT_FONT_OPTIONS.find((f) => f.id === fontFamily);
+  return (found || PRINT_FONT_OPTIONS[0]).cssFamily;
+}
+
+export function resolveTypography(
+  base?: Partial<PrintTypographySettings>,
+  override?: Partial<PrintTypographySettings>
+): PrintTypographySettings {
+  const rawFamily = override?.fontFamily ?? base?.fontFamily ?? DEFAULT_PRINT_TYPOGRAPHY.fontFamily;
+  const fontFamily: PrintFontFamily = VALID_FONT_IDS.has(rawFamily)
+    ? (rawFamily as PrintFontFamily)
+    : DEFAULT_PRINT_TYPOGRAPHY.fontFamily;
+
+  return {
+    fontFamily,
+    fontWeight: clampWeight(
+      override?.fontWeight ?? base?.fontWeight,
+      DEFAULT_PRINT_TYPOGRAPHY.fontWeight
+    ),
+    baseFontSizePx: clampNum(
+      override?.baseFontSizePx ?? base?.baseFontSizePx,
+      9,
+      18,
+      DEFAULT_PRINT_TYPOGRAPHY.baseFontSizePx
+    ),
+    tableFontSizePx: clampNum(
+      override?.tableFontSizePx ?? base?.tableFontSizePx,
+      8.5,
+      16,
+      DEFAULT_PRINT_TYPOGRAPHY.tableFontSizePx
+    ),
+    headingFontSizePx: clampNum(
+      override?.headingFontSizePx ?? base?.headingFontSizePx,
+      14,
+      30,
+      DEFAULT_PRINT_TYPOGRAPHY.headingFontSizePx
+    ),
+    lineHeight: clampNum(
+      override?.lineHeight ?? base?.lineHeight,
+      1.15,
+      2.2,
+      DEFAULT_PRINT_TYPOGRAPHY.lineHeight
+    ),
+  };
+}
+
+export function resolveCoverImages(items?: PrintCoverImageItem[]): PrintCoverImageItem[] {
+  const byId = new Map<CoverImageSlotId, PrintCoverImageItem>();
+  if (Array.isArray(items)) {
+    for (const item of items) {
+      if (item && item.id) byId.set(item.id, item);
+    }
+  }
+  return DEFAULT_COVER_IMAGES.map((def) => {
+    const custom = byId.get(def.id);
+    return {
+      id: def.id,
+      label: (custom?.label ?? def.label).trim() || def.label,
+      url: custom?.url?.trim() || '',
+      visible: custom ? custom.visible !== false : def.visible,
+    };
+  });
+}
+
 export function resolvePrintSettings(settings?: PrintBrandingSettings | null): PrintBrandingSettings {
+  const rawPerDoc = settings?.perDocument || {};
+  const perDocument: Partial<Record<PrintDocType, PrintDocumentOverride>> = {};
+  (['quotation', 'technicalOffer', 'salesOrder', 'inspection'] as PrintDocType[]).forEach((doc) => {
+    const item = rawPerDoc[doc];
+    if (item && typeof item === 'object') {
+      perDocument[doc] = {
+        ...item,
+        useGlobal: item.useGlobal !== false,
+      };
+    }
+  });
+
   return {
     ...DEFAULT_PRINT_SETTINGS,
     ...(settings || {}),
+    inspectionFormCode:
+      settings?.inspectionFormCode?.trim() || DEFAULT_PRINT_SETTINGS.inspectionFormCode || 'ME-QC-401',
     defaultPaperMode: settings?.defaultPaperMode === 'preprinted' ? 'preprinted' : 'colored',
-    preprintedTopMm: Math.min(80, Math.max(10, Number(settings?.preprintedTopMm ?? 38) || 38)),
-    preprintedBottomMm: Math.min(60, Math.max(10, Number(settings?.preprintedBottomMm ?? 35) || 35)),
+    preprintedTopMm: clampNum(settings?.preprintedTopMm, 10, 80, 38),
+    preprintedBottomMm: clampNum(settings?.preprintedBottomMm, 10, 60, 35),
     showCoverShowcase: settings?.showCoverShowcase !== false,
+    showStamp: settings?.showStamp !== false,
+    stampWidthPx: clampNum(settings?.stampWidthPx, 70, 320, 176),
+    stampOpacity: clampNum(settings?.stampOpacity, 15, 100, 100),
+    letterheadImageData: settings?.letterheadImageData?.trim() || '',
+    stampImageData: settings?.stampImageData?.trim() || '',
+    typography: resolveTypography(settings?.typography),
+    coverImages: resolveCoverImages(settings?.coverImages),
+    perDocument,
+  };
+}
+
+export interface ResolvedDocPrintSettings {
+  brand: PrintBrandingSettings;
+  docType: PrintDocType;
+  usingCustom: boolean;
+  paperMode: PrintPaperMode;
+  topMm: number;
+  bottomMm: number;
+  showStamp: boolean;
+  stampWidthPx: number;
+  stampOpacity: number;
+  showCoverPage: boolean;
+  showCoverShowcase: boolean;
+  hidePricesDefault: boolean;
+  includeTechOffersDefault: boolean;
+  title: string;
+  formCode: string;
+  typography: PrintTypographySettings;
+  fontCss: string;
+  pageStyle: CSSProperties;
+  tableStyle: CSSProperties;
+  headingStyle: CSSProperties;
+}
+
+export function resolveDocPrintSettings(
+  settings: PrintBrandingSettings | null | undefined,
+  docType: PrintDocType
+): ResolvedDocPrintSettings {
+  const brand = resolvePrintSettings(settings);
+  const override = brand.perDocument?.[docType];
+  const usingCustom = override?.useGlobal === false;
+  const meta = PRINT_DOC_META[docType];
+
+  const defaultFormCode =
+    docType === 'quotation'
+      ? brand.quotationFormCode || meta.defaultFormCode
+      : docType === 'salesOrder'
+        ? brand.salesOrderFormCode || meta.defaultFormCode
+        : docType === 'inspection'
+          ? brand.inspectionFormCode || meta.defaultFormCode
+          : meta.defaultFormCode;
+
+  const typography = usingCustom
+    ? resolveTypography(brand.typography, override?.typography)
+    : resolveTypography(brand.typography);
+
+  const fontCss = getPrintFontCss(typography.fontFamily);
+
+  const paperMode: PrintPaperMode =
+    usingCustom && override?.paperMode
+      ? override.paperMode === 'preprinted'
+        ? 'preprinted'
+        : 'colored'
+      : brand.defaultPaperMode ?? 'colored';
+
+  const topMm =
+    usingCustom && override?.preprintedTopMm !== undefined
+      ? clampNum(override.preprintedTopMm, 10, 80, brand.preprintedTopMm ?? 38)
+      : brand.preprintedTopMm ?? 38;
+
+  const bottomMm =
+    usingCustom && override?.preprintedBottomMm !== undefined
+      ? clampNum(override.preprintedBottomMm, 10, 60, brand.preprintedBottomMm ?? 35)
+      : brand.preprintedBottomMm ?? 35;
+
+  const showStamp =
+    usingCustom && override?.showStamp !== undefined ? override.showStamp : brand.showStamp !== false;
+
+  const stampWidthPx =
+    usingCustom && override?.stampWidthPx !== undefined
+      ? clampNum(override.stampWidthPx, 70, 320, brand.stampWidthPx ?? 176)
+      : brand.stampWidthPx ?? 176;
+
+  const stampOpacity =
+    usingCustom && override?.stampOpacity !== undefined
+      ? clampNum(override.stampOpacity, 15, 100, brand.stampOpacity ?? 100)
+      : brand.stampOpacity ?? 100;
+
+  const showCoverPage =
+    usingCustom && override?.showCoverPage !== undefined ? override.showCoverPage : true;
+
+  const showCoverShowcase =
+    usingCustom && override?.showCoverShowcase !== undefined
+      ? override.showCoverShowcase
+      : brand.showCoverShowcase !== false;
+
+  const hidePricesDefault =
+    usingCustom && override?.hidePricesDefault !== undefined ? override.hidePricesDefault : true;
+
+  const includeTechOffersDefault =
+    usingCustom && override?.includeTechOffersDefault !== undefined
+      ? override.includeTechOffersDefault
+      : docType === 'quotation';
+
+  const title =
+    (usingCustom && override?.customTitle?.trim()) || meta.defaultTitle;
+
+  const formCode =
+    (usingCustom && override?.formCode?.trim()) || defaultFormCode;
+
+  const pageStyle: CSSProperties = {
+    fontFamily: fontCss,
+    fontWeight: typography.fontWeight,
+    fontSize: `${typography.baseFontSizePx}px`,
+    lineHeight: typography.lineHeight,
+  };
+
+  const tableStyle: CSSProperties = {
+    fontSize: `${typography.tableFontSizePx}px`,
+    lineHeight: Math.max(1.2, typography.lineHeight - 0.1),
+  };
+
+  const headingStyle: CSSProperties = {
+    fontSize: `${typography.headingFontSizePx}px`,
+    fontWeight: Math.max(typography.fontWeight, 700),
+  };
+
+  return {
+    brand,
+    docType,
+    usingCustom,
+    paperMode,
+    topMm,
+    bottomMm,
+    showStamp,
+    stampWidthPx,
+    stampOpacity,
+    showCoverPage,
+    showCoverShowcase,
+    hidePricesDefault,
+    includeTechOffersDefault,
+    title,
+    formCode,
+    typography,
+    fontCss,
+    pageStyle,
+    tableStyle,
+    headingStyle,
   };
 }
 
@@ -33,7 +292,7 @@ interface PrintHeaderProps {
 }
 
 export function PrintHeader({ settings, paperMode = 'colored', topMm }: PrintHeaderProps) {
-  const reservedHeight = Math.min(80, Math.max(10, Number(topMm ?? settings.preprintedTopMm ?? 38) || 38));
+  const reservedHeight = clampNum(topMm ?? settings.preprintedTopMm, 10, 80, 38);
 
   if (paperMode === 'preprinted') {
     return (
@@ -45,6 +304,18 @@ export function PrintHeader({ settings, paperMode = 'colored', topMm }: PrintHea
         <span className="no-print text-[10.5px] font-medium text-amber-800 px-3 py-1 rounded bg-white/80 border border-amber-200">
           منطقة الترويسة المطبوعة مسبقاً ({reservedHeight} مم) — تُترك فارغة عند الطباعة
         </span>
+      </div>
+    );
+  }
+
+  if (settings.letterheadImageData) {
+    return (
+      <div className="relative z-10 w-full shrink-0 bg-white border-b border-slate-200 select-none overflow-hidden">
+        <img
+          src={settings.letterheadImageData}
+          alt={settings.companyNameAr || 'ترويسة الشركة'}
+          className="w-full h-auto max-h-[44mm] object-contain block mx-auto pointer-events-none"
+        />
       </div>
     );
   }
@@ -64,8 +335,14 @@ export function PrintHeader({ settings, paperMode = 'colored', topMm }: PrintHea
   );
 }
 
-export function PrintWatermark({ paperMode = 'colored' }: { paperMode?: PrintPaperMode }) {
-  if (paperMode === 'preprinted') return null;
+export function PrintWatermark({
+  paperMode = 'colored',
+  settings,
+}: {
+  paperMode?: PrintPaperMode;
+  settings?: PrintBrandingSettings;
+}) {
+  if (paperMode === 'preprinted' || settings?.letterheadImageData) return null;
 
   return (
     <div
@@ -94,7 +371,7 @@ interface PrintFooterProps {
 }
 
 export function PrintFooter({ settings, paperMode = 'colored', bottomMm }: PrintFooterProps) {
-  const reservedHeight = Math.min(60, Math.max(10, Number(bottomMm ?? settings.preprintedBottomMm ?? 35) || 35));
+  const reservedHeight = clampNum(bottomMm ?? settings.preprintedBottomMm, 10, 60, 35);
 
   if (paperMode === 'preprinted') {
     return (
@@ -106,6 +383,30 @@ export function PrintFooter({ settings, paperMode = 'colored', bottomMm }: Print
         <span className="no-print text-[10.5px] font-medium text-amber-800 px-3 py-1 rounded bg-white/80 border border-amber-200">
           منطقة التذييل المطبوع مسبقاً ({reservedHeight} مم) — يُترك فارغاً عند الطباعة
         </span>
+      </div>
+    );
+  }
+
+  if (settings.letterheadImageData) {
+    return (
+      <div
+        dir="rtl"
+        className="relative z-10 w-full shrink-0 mt-auto bg-white border-t-2 border-[#2d3194] px-6 py-2 text-[9.5px] text-slate-700 leading-relaxed select-none"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-slate-900">{settings.address}</span>
+          <span dir="ltr" className="font-mono text-[#2d3194]">
+            {[settings.website, settings.email].filter(Boolean).join(' · ')}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 mt-0.5 text-[9px] text-slate-600">
+          <span dir="ltr" className="font-mono">
+            {settings.telFax ? `Tel/Fax: ${settings.telFax}` : ''}
+          </span>
+          <span dir="ltr" className="font-mono">
+            {settings.mobiles ? `Mob: ${settings.mobiles}` : ''}
+          </span>
+        </div>
       </div>
     );
   }
@@ -127,20 +428,32 @@ export function PrintFooter({ settings, paperMode = 'colored', bottomMm }: Print
 export function PrintStamp({
   settings,
   compact = false,
+  widthPx,
+  opacity,
+  visible = true,
 }: {
   settings: PrintBrandingSettings;
   paperMode?: PrintPaperMode;
   compact?: boolean;
+  widthPx?: number;
+  opacity?: number;
+  visible?: boolean;
 }) {
+  if (!visible) return null;
+  const baseWidth = clampNum(widthPx ?? settings.stampWidthPx, 70, 320, 176);
+  const effectiveWidth = compact ? Math.max(64, Math.round(baseWidth * 0.72)) : baseWidth;
+  const effectiveOpacity = clampNum(opacity ?? settings.stampOpacity, 15, 100, 100) / 100;
+
   return (
     <div className="flex flex-col items-center text-center select-none">
       {!compact && settings.stampLabel && (
         <p className="text-[11px] font-bold text-slate-900 mb-1">{settings.stampLabel}</p>
       )}
       <img
-        src={COMPANY_STAMP_IMAGE}
+        src={settings.stampImageData || COMPANY_STAMP_IMAGE}
         alt={settings.stampLabel || 'ختم الشركة'}
-        className={`${compact ? 'w-32' : 'w-44'} h-auto object-contain mix-blend-multiply pointer-events-none`}
+        style={{ width: `${effectiveWidth}px`, opacity: effectiveOpacity }}
+        className="h-auto object-contain mix-blend-multiply pointer-events-none"
       />
     </div>
   );
@@ -157,9 +470,9 @@ function CoverPhotoSlot({
   fallbackTitle: string;
   imgClassName: string;
 }) {
-  const [failed, setFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
-  if (failed) {
+  if (failedSrc === src) {
     return (
       <div className="w-full h-full bg-slate-100 flex flex-col items-center justify-center p-2 text-center">
         <Zap className="w-6 h-6 text-[#2d3194] mb-1" />
@@ -173,75 +486,108 @@ function CoverPhotoSlot({
       src={src}
       alt={alt}
       referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
+      onError={() => setFailedSrc(src)}
       className={imgClassName}
     />
   );
 }
 
-export function PrintCoverProductShowcase() {
+export function PrintCoverProductShowcase({
+  coverImages,
+}: {
+  coverImages?: PrintCoverImageItem[];
+}) {
+  const resolved = resolveCoverImages(coverImages);
+  const byId = new Map(resolved.map((item) => [item.id, item]));
+  const row1 = (['disconnector', 'overhead'] as CoverImageSlotId[])
+    .map((id) => byId.get(id)!)
+    .filter((item) => item.visible);
+  const row2 = (['tower', 'poles', 'switchgear'] as CoverImageSlotId[])
+    .map((id) => byId.get(id)!)
+    .filter((item) => item.visible);
+
+  if (row1.length === 0 && row2.length === 0) return null;
+
+  const getSrc = (item: PrintCoverImageItem) => item.url || DEFAULT_COVER_ASSET_MAP[item.id];
+
+  const getRow2Span = (id: CoverImageSlotId, count: number) => {
+    if (count === 1) return 'col-span-12';
+    if (count === 2) return 'col-span-6';
+    if (id === 'tower') return 'col-span-3';
+    if (id === 'poles') return 'col-span-4';
+    return 'col-span-5';
+  };
+
   return (
     <div className="my-3 space-y-2.5 select-none">
-      {/* Row 1: Two wide cards matching ME-TS-301 Page 1 */}
-      <div className="grid grid-cols-2 gap-2.5">
-        <div className="bg-slate-100 border border-slate-300 rounded h-32 overflow-hidden">
-          <CoverPhotoSlot
-            src={disconnectorImg}
-            alt="Three-pole medium voltage disconnector switch assembly"
-            fallbackTitle="Disconnector Switches"
-            imgClassName="w-full h-full object-cover"
-          />
+      {row1.length > 0 && (
+        <div className={`grid gap-2.5 ${row1.length === 1 ? 'grid-cols-1' : 'grid-cols-2'}`}>
+          {row1.map((item) => (
+            <div
+              key={item.id}
+              className={`border border-slate-300 rounded h-32 overflow-hidden ${
+                item.id === 'overhead' ? 'bg-sky-700' : 'bg-slate-100'
+              }`}
+            >
+              <CoverPhotoSlot
+                src={getSrc(item)}
+                alt={item.label}
+                fallbackTitle={item.label}
+                imgClassName="w-full h-full object-cover"
+              />
+            </div>
+          ))}
         </div>
+      )}
 
-        <div className="bg-sky-700 border border-slate-300 rounded h-32 overflow-hidden">
-          <CoverPhotoSlot
-            src={overheadLineImg}
-            alt="Overhead electrical distribution lines and utility engineers"
-            fallbackTitle="Overhead Power Lines"
-            imgClassName="w-full h-full object-cover"
-          />
-        </div>
-      </div>
+      {row2.length > 0 && (
+        <div className="grid grid-cols-12 gap-2.5 h-44">
+          {row2.map((item) => {
+            const spanClass = getRow2Span(item.id, row2.length);
+            if (item.id === 'poles') {
+              return (
+                <div
+                  key={item.id}
+                  className={`${spanClass} bg-white border border-slate-300 rounded p-2 flex flex-col justify-between overflow-hidden`}
+                >
+                  <div className="text-center leading-tight pb-1 border-b border-slate-100">
+                    <p className="text-[10px] font-serif font-bold tracking-wide text-slate-800">
+                      AREA AND STREET
+                    </p>
+                    <p className="text-[10px] font-serif font-bold tracking-wide text-slate-800">
+                      LIGHT POLES
+                    </p>
+                  </div>
+                  <div className="flex-1 min-h-0 flex items-center justify-center pt-1">
+                    <CoverPhotoSlot
+                      src={getSrc(item)}
+                      alt={item.label}
+                      fallbackTitle={item.label}
+                      imgClassName="w-full h-full object-contain"
+                    />
+                  </div>
+                </div>
+              );
+            }
 
-      {/* Row 2: Three cards matching ME-TS-301 Page 1 */}
-      <div className="grid grid-cols-12 gap-2.5 h-44">
-        <div className="col-span-3 bg-blue-950 border border-slate-300 rounded overflow-hidden">
-          <CoverPhotoSlot
-            src={transmissionTowerImg}
-            alt="High voltage steel lattice transmission tower"
-            fallbackTitle="Transmission Towers"
-            imgClassName="w-full h-full object-cover"
-          />
+            return (
+              <div
+                key={item.id}
+                className={`${spanClass} border border-slate-300 rounded overflow-hidden ${
+                  item.id === 'tower' ? 'bg-blue-950' : 'bg-slate-100'
+                }`}
+              >
+                <CoverPhotoSlot
+                  src={getSrc(item)}
+                  alt={item.label}
+                  fallbackTitle={item.label}
+                  imgClassName="w-full h-full object-cover"
+                />
+              </div>
+            );
+          })}
         </div>
-
-        <div className="col-span-4 bg-white border border-slate-300 rounded p-2 flex flex-col justify-between overflow-hidden">
-          <div className="text-center leading-tight pb-1 border-b border-slate-100">
-            <p className="text-[10px] font-serif font-bold tracking-wide text-slate-800">
-              AREA AND STREET
-            </p>
-            <p className="text-[10px] font-serif font-bold tracking-wide text-slate-800">
-              LIGHT POLES
-            </p>
-          </div>
-          <div className="flex-1 min-h-0 flex items-center justify-center pt-1">
-            <CoverPhotoSlot
-              src={lightingPolesImg}
-              alt="Area and street light poles catalog"
-              fallbackTitle="Area & Street Light Poles"
-              imgClassName="w-full h-full object-contain"
-            />
-          </div>
-        </div>
-
-        <div className="col-span-5 bg-slate-100 border border-slate-300 rounded overflow-hidden">
-          <CoverPhotoSlot
-            src={switchgearImg}
-            alt="Multi-bay industrial electrical switchgear panels"
-            fallbackTitle="Switchgear Panels"
-            imgClassName="w-full h-full object-cover"
-          />
-        </div>
-      </div>
+      )}
     </div>
   );
 }

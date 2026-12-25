@@ -764,29 +764,134 @@ export async function updateWorkspacePrintSettings(
   printSettings: PrintBrandingSettings
 ): Promise<void> {
   const path = `workspaces/${workspaceId}`;
-  const topMm = Math.min(80, Math.max(10, Number(printSettings.preprintedTopMm ?? 38) || 38));
-  const bottomMm = Math.min(60, Math.max(10, Number(printSettings.preprintedBottomMm ?? 35) || 35));
+  const clampNum = (val: unknown, fallback: number, min: number, max: number) => {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  };
+  const safeFont = (val?: string) =>
+    val === 'cairo' || val === 'tajawal' || val === 'readex_pro' || val === 'amiri'
+      ? val
+      : 'ibm_plex';
+  const safeWeight = (val?: number): 400 | 500 | 600 | 700 | 800 => {
+    if (val === 400 || val === 500 || val === 600 || val === 700 || val === 800) return val;
+    return 500;
+  };
+  const sanitizeImage = (raw?: string) => {
+    const t = (raw || '').trim();
+    if (!t) return '';
+    if (t.startsWith('data:image/') || /^https?:\/\//i.test(t) || t.startsWith('/')) {
+      return t;
+    }
+    return '';
+  };
+
+  const topMm = clampNum(printSettings.preprintedTopMm, 38, 10, 80);
+  const bottomMm = clampNum(printSettings.preprintedBottomMm, 35, 10, 60);
+  const typography = {
+    fontFamily: safeFont(printSettings.typography?.fontFamily),
+    fontWeight: safeWeight(printSettings.typography?.fontWeight),
+    baseFontSizePx: clampNum(printSettings.typography?.baseFontSizePx, 12, 9, 18),
+    tableFontSizePx: clampNum(printSettings.typography?.tableFontSizePx, 11.5, 8.5, 16),
+    headingFontSizePx: clampNum(printSettings.typography?.headingFontSizePx, 20, 14, 30),
+    lineHeight: clampNum(printSettings.typography?.lineHeight, 1.5, 1.15, 2.2),
+  };
+
+  const validSlotIds = new Set(['disconnector', 'overhead', 'tower', 'poles', 'switchgear']);
+  const coverImages = Array.isArray(printSettings.coverImages)
+    ? printSettings.coverImages
+        .filter((item) => item && validSlotIds.has(item.id))
+        .slice(0, 5)
+        .map((item) => ({
+          id: item.id,
+          label: clampStr(item.label, 80) || item.id,
+          url: sanitizeImage(item.url),
+          visible: item.visible !== false,
+        }))
+    : [];
+
+  const docTypes = ['quotation', 'technicalOffer', 'salesOrder', 'inspection'] as const;
+  const perDocument: Record<string, unknown> = {};
+  if (printSettings.perDocument && typeof printSettings.perDocument === 'object') {
+    for (const dt of docTypes) {
+      const ov = printSettings.perDocument[dt];
+      if (!ov || typeof ov !== 'object') continue;
+      const ovTypo = ov.typography && typeof ov.typography === 'object'
+        ? {
+            ...(ov.typography.fontFamily ? { fontFamily: safeFont(ov.typography.fontFamily) } : {}),
+            ...(ov.typography.fontWeight ? { fontWeight: safeWeight(ov.typography.fontWeight) } : {}),
+            ...(ov.typography.baseFontSizePx !== undefined
+              ? { baseFontSizePx: clampNum(ov.typography.baseFontSizePx, typography.baseFontSizePx, 9, 18) }
+              : {}),
+            ...(ov.typography.tableFontSizePx !== undefined
+              ? { tableFontSizePx: clampNum(ov.typography.tableFontSizePx, typography.tableFontSizePx, 8.5, 16) }
+              : {}),
+            ...(ov.typography.headingFontSizePx !== undefined
+              ? { headingFontSizePx: clampNum(ov.typography.headingFontSizePx, typography.headingFontSizePx, 14, 30) }
+              : {}),
+            ...(ov.typography.lineHeight !== undefined
+              ? { lineHeight: clampNum(ov.typography.lineHeight, typography.lineHeight, 1.15, 2.2) }
+              : {}),
+          }
+        : undefined;
+      perDocument[dt] = {
+        useGlobal: ov.useGlobal !== false,
+        ...(ov.paperMode === 'colored' || ov.paperMode === 'preprinted' ? { paperMode: ov.paperMode } : {}),
+        ...(ov.preprintedTopMm !== undefined ? { preprintedTopMm: clampNum(ov.preprintedTopMm, topMm, 10, 80) } : {}),
+        ...(ov.preprintedBottomMm !== undefined ? { preprintedBottomMm: clampNum(ov.preprintedBottomMm, bottomMm, 10, 60) } : {}),
+        ...(typeof ov.showStamp === 'boolean' ? { showStamp: ov.showStamp } : {}),
+        ...(ov.stampWidthPx !== undefined ? { stampWidthPx: clampNum(ov.stampWidthPx, 170, 70, 320) } : {}),
+        ...(ov.stampOpacity !== undefined ? { stampOpacity: clampNum(ov.stampOpacity, 100, 15, 100) } : {}),
+        ...(typeof ov.showCoverPage === 'boolean' ? { showCoverPage: ov.showCoverPage } : {}),
+        ...(typeof ov.showCoverShowcase === 'boolean' ? { showCoverShowcase: ov.showCoverShowcase } : {}),
+        ...(typeof ov.hidePricesDefault === 'boolean' ? { hidePricesDefault: ov.hidePricesDefault } : {}),
+        ...(typeof ov.includeTechOffersDefault === 'boolean' ? { includeTechOffersDefault: ov.includeTechOffersDefault } : {}),
+        ...(ov.customTitle !== undefined ? { customTitle: clampStr(ov.customTitle, 100) } : {}),
+        ...(ov.formCode !== undefined ? { formCode: clampStr(ov.formCode, 40) } : {}),
+        ...(ovTypo && Object.keys(ovTypo).length > 0 ? { typography: ovTypo } : {}),
+      };
+    }
+  }
+
+  const sanitized = {
+    companyNameAr: clampStr(printSettings.companyNameAr, 140),
+    companySubtitleAr: clampStr(printSettings.companySubtitleAr, 200),
+    companyNameEn: clampStr(printSettings.companyNameEn, 140),
+    companySubtitleEn: clampStr(printSettings.companySubtitleEn, 200),
+    address: clampStr(printSettings.address, 240),
+    telFax: clampStr(printSettings.telFax, 60),
+    mobiles: clampStr(printSettings.mobiles, 120),
+    website: clampStr(printSettings.website, 120),
+    email: clampStr(printSettings.email, 120),
+    quotationFormCode: clampStr(printSettings.quotationFormCode, 40),
+    salesOrderFormCode: clampStr(printSettings.salesOrderFormCode, 40),
+    salesOrderIssueNo: clampStr(printSettings.salesOrderIssueNo, 40),
+    inspectionFormCode: clampStr(printSettings.inspectionFormCode || 'ME-QC-401', 40),
+    stampLabel: clampStr(printSettings.stampLabel, 120),
+    showStamp: printSettings.showStamp !== false,
+    stampWidthPx: clampNum(printSettings.stampWidthPx, 170, 70, 320),
+    stampOpacity: clampNum(printSettings.stampOpacity, 100, 15, 100),
+    letterheadImageData: sanitizeImage(printSettings.letterheadImageData),
+    stampImageData: sanitizeImage(printSettings.stampImageData),
+    defaultPaperMode: printSettings.defaultPaperMode === 'preprinted' ? 'preprinted' : 'colored',
+    preprintedTopMm: topMm,
+    preprintedBottomMm: bottomMm,
+    showCoverShowcase: printSettings.showCoverShowcase !== false,
+    typography,
+    coverImages,
+    perDocument,
+  };
+
+  const approxBytes = new Blob([JSON.stringify(sanitized)]).size;
+  if (approxBytes > 850_000) {
+    throw new Error(
+      `حجم الصور والإعدادات (${Math.round(approxBytes / 1024)} KB) يتجاوز الحد الأقصى المسموح (850 KB). يرجى تقليل دقة الصور أو استخدام روابط خارجية.`
+    );
+  }
+
   try {
     await updateDoc(doc(db, path), {
-      printSettings: {
-        companyNameAr: clampStr(printSettings.companyNameAr, 140),
-        companySubtitleAr: clampStr(printSettings.companySubtitleAr, 200),
-        companyNameEn: clampStr(printSettings.companyNameEn, 140),
-        companySubtitleEn: clampStr(printSettings.companySubtitleEn, 200),
-        address: clampStr(printSettings.address, 240),
-        telFax: clampStr(printSettings.telFax, 60),
-        mobiles: clampStr(printSettings.mobiles, 120),
-        website: clampStr(printSettings.website, 120),
-        email: clampStr(printSettings.email, 120),
-        quotationFormCode: clampStr(printSettings.quotationFormCode, 40),
-        salesOrderFormCode: clampStr(printSettings.salesOrderFormCode, 40),
-        salesOrderIssueNo: clampStr(printSettings.salesOrderIssueNo, 40),
-        stampLabel: clampStr(printSettings.stampLabel, 120),
-        defaultPaperMode: printSettings.defaultPaperMode === 'preprinted' ? 'preprinted' : 'colored',
-        preprintedTopMm: topMm,
-        preprintedBottomMm: bottomMm,
-        showCoverShowcase: printSettings.showCoverShowcase !== false,
-      },
+      printSettings: sanitized,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {

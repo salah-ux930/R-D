@@ -15,7 +15,7 @@ import {
   PrintSettingsModal,
   PrintStamp,
   PrintWatermark,
-  resolvePrintSettings,
+  resolveDocPrintSettings,
 } from './PrintBrandChrome';
 
 interface SalesOrderPrintModalProps {
@@ -49,17 +49,21 @@ export function SalesOrderPrintModal({
   onClose,
   onNotify,
 }: SalesOrderPrintModalProps) {
-  const brand = resolvePrintSettings(workspace?.printSettings);
+  const soCfg = resolveDocPrintSettings(workspace?.printSettings, 'salesOrder');
+  const techCfg = resolveDocPrintSettings(workspace?.printSettings, 'technicalOffer');
+  const brand = soCfg.brand;
   const techItems = order.items
     .map((it, idx) => ({ item: it, index: idx + 1 }))
     .filter(({ item }) => Boolean(item.technicalOffer));
 
-  const [paperMode, setPaperMode] = useState<PrintPaperMode>(brand.defaultPaperMode ?? 'colored');
-  const [topMm, setTopMm] = useState<number>(brand.preprintedTopMm ?? 38);
-  const [bottomMm, setBottomMm] = useState<number>(brand.preprintedBottomMm ?? 35);
-  const [hidePrices, setHidePrices] = useState(true);
-  const [includeTechOffers, setIncludeTechOffers] = useState(false);
-  const [includeStamp, setIncludeStamp] = useState(true);
+  const [paperMode, setPaperMode] = useState<PrintPaperMode>(soCfg.paperMode);
+  const [topMm, setTopMm] = useState<number>(soCfg.topMm);
+  const [bottomMm, setBottomMm] = useState<number>(soCfg.bottomMm);
+  const [hidePrices, setHidePrices] = useState(soCfg.hidePricesDefault);
+  const [includeTechOffers, setIncludeTechOffers] = useState(
+    techItems.length > 0 && soCfg.includeTechOffersDefault
+  );
+  const [includeStamp, setIncludeStamp] = useState(soCfg.showStamp);
   const [showBrandSettings, setShowBrandSettings] = useState(false);
 
   const isColored = paperMode === 'colored';
@@ -157,8 +161,11 @@ export function SalesOrderPrintModal({
         {/* Pages Stack */}
         <div className="print-pages-stack p-5 flex flex-col items-center gap-6 bg-slate-200/70">
           {/* MAIN SALES ORDER SHEET (ME-TS-306.1) */}
-          <section className="print-page relative w-full max-w-[210mm] min-h-[296mm] bg-white border border-slate-300 flex flex-col justify-between shadow-sm overflow-hidden">
-            <PrintWatermark paperMode={paperMode} />
+          <section
+            style={soCfg.pageStyle}
+            className="print-page relative w-full max-w-[210mm] min-h-[296mm] bg-white border border-slate-300 flex flex-col justify-between shadow-sm overflow-hidden"
+          >
+            <PrintWatermark paperMode={paperMode} settings={brand} />
             <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
 
             <div className="relative z-10 flex-1 px-7 py-2">
@@ -212,11 +219,12 @@ export function SalesOrderPrintModal({
                     <tr>
                       <td className="border-0" />
                       <td
-                        className={`border border-slate-900 px-3 py-1.5 text-center text-[18px] font-extrabold ${
+                        style={soCfg.headingStyle}
+                        className={`border border-slate-900 px-3 py-1.5 text-center font-extrabold ${
                           isColored ? 'bg-[#e6e1d5] text-[#2d3194]' : 'bg-slate-100 text-slate-900'
                         }`}
                       >
-                        أمر بيع
+                        {soCfg.title}
                       </td>
                       <td colSpan={2} className="border-0" />
                     </tr>
@@ -392,7 +400,7 @@ export function SalesOrderPrintModal({
                         dir="ltr"
                         className="w-36 border border-slate-900 px-3 py-2 text-center font-mono font-extrabold leading-tight"
                       >
-                        <div>{brand.salesOrderFormCode}</div>
+                        <div>{soCfg.formCode}</div>
                         <div>{brand.salesOrderIssueNo}</div>
                       </td>
                     </tr>
@@ -401,7 +409,12 @@ export function SalesOrderPrintModal({
 
                 {includeStamp && (
                   <div className="mt-4 flex justify-end pl-4">
-                    <PrintStamp settings={brand} paperMode={paperMode} />
+                    <PrintStamp
+                      settings={brand}
+                      paperMode={paperMode}
+                      widthPx={soCfg.stampWidthPx}
+                      opacity={soCfg.stampOpacity}
+                    />
                   </div>
                 )}
               </div>
@@ -415,26 +428,44 @@ export function SalesOrderPrintModal({
             techItems.map(({ item, index }) => {
               const offer = item.technicalOffer!;
               const maxSpecs = Math.max(offer.leftSpecs.length, offer.rightSpecs.length, 1);
+              const tColored = (techCfg.usingCustom ? techCfg.paperMode : paperMode) === 'colored';
+              const tPaperMode = techCfg.usingCustom ? techCfg.paperMode : paperMode;
+              const tTopMm = techCfg.usingCustom ? techCfg.topMm : topMm;
+              const tBottomMm = techCfg.usingCustom ? techCfg.bottomMm : bottomMm;
               return (
                 <section
                   key={item.id}
+                  style={techCfg.pageStyle}
                   className="print-page relative w-full max-w-[210mm] min-h-[296mm] bg-white border border-slate-300 flex flex-col justify-between shadow-sm overflow-hidden"
                 >
-                  <PrintWatermark paperMode={paperMode} />
-                  <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
+                  <PrintWatermark paperMode={tPaperMode} settings={brand} />
+                  <PrintHeader settings={brand} paperMode={tPaperMode} topMm={tTopMm} />
                   <div className="relative z-10 flex-1 px-7 py-2">
-                    <h2
-                      dir="ltr"
-                      className={`text-center text-[18px] font-extrabold underline underline-offset-4 mt-1 mb-3 ${
-                        isColored
-                          ? 'text-[#2d3194] decoration-[#e67819]'
-                          : 'text-slate-900 decoration-slate-900'
-                      }`}
-                    >
-                      Technical offer — {order.orderNumber}
-                    </h2>
+                    <div className="flex items-center justify-between mt-1 mb-3">
+                      <div className="w-28" />
+                      <h2
+                        dir="ltr"
+                        style={techCfg.headingStyle}
+                        className={`text-center font-extrabold underline underline-offset-4 ${
+                          tColored
+                            ? 'text-[#2d3194] decoration-[#e67819]'
+                            : 'text-slate-900 decoration-slate-900'
+                        }`}
+                      >
+                        {techCfg.usingCustom && techCfg.title !== 'العرض الفني'
+                          ? `${techCfg.title} — ${order.orderNumber}`
+                          : `Technical offer — ${order.orderNumber}`}
+                      </h2>
+                      <div className="w-28 text-left font-mono text-[10px] text-slate-600">
+                        {techCfg.formCode}
+                      </div>
+                    </div>
 
-                    <table dir="ltr" className="w-full border-collapse border-2 border-slate-900 text-[12px]">
+                    <table
+                      dir="ltr"
+                      style={techCfg.tableStyle}
+                      className="w-full border-collapse border-2 border-slate-900"
+                    >
                       <thead>
                         <tr
                           className={`font-bold ${
@@ -530,8 +561,19 @@ export function SalesOrderPrintModal({
                         ))}
                       </tbody>
                     </table>
+                    {includeStamp && techCfg.showStamp && (
+                      <div className="mt-4 flex justify-end pl-4">
+                        <PrintStamp
+                          settings={brand}
+                          paperMode={tPaperMode}
+                          widthPx={techCfg.stampWidthPx}
+                          opacity={techCfg.stampOpacity}
+                          compact
+                        />
+                      </div>
+                    )}
                   </div>
-                  <PrintFooter settings={brand} paperMode={paperMode} bottomMm={bottomMm} />
+                  <PrintFooter settings={brand} paperMode={tPaperMode} bottomMm={tBottomMm} />
                 </section>
               );
             })}
@@ -543,9 +585,12 @@ export function SalesOrderPrintModal({
           workspaceId={workspace.id}
           currentSettings={workspace.printSettings}
           onSaved={(saved) => {
-            setPaperMode(saved.defaultPaperMode ?? 'colored');
-            setTopMm(saved.preprintedTopMm ?? 38);
-            setBottomMm(saved.preprintedBottomMm ?? 35);
+            const nextSo = resolveDocPrintSettings(saved, 'salesOrder');
+            setPaperMode(nextSo.paperMode);
+            setTopMm(nextSo.topMm);
+            setBottomMm(nextSo.bottomMm);
+            setHidePrices(nextSo.hidePricesDefault);
+            setIncludeStamp(nextSo.showStamp);
             onNotify('تم تحديث بيانات الترويسة وإعدادات الورق');
           }}
           onClose={() => setShowBrandSettings(false)}

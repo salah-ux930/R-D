@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Copy,
+  ExternalLink,
   Eye,
   FolderOpen,
   History,
@@ -31,10 +32,15 @@ import {
 } from '../lib/erpService';
 import {
   copyTextToClipboard,
+  formatStoredFileLabel,
   getLinkedFolderStatus,
+  isLocalFileRef,
+  isPdfPathOrUrl,
   linkDirectoryViaPicker,
+  openSavedFileInNewTab,
   reauthorizeStoredFolder,
   registerSessionFiles,
+  saveLocalFile,
   subscribeLocalFolderChange,
   unlinkLocalFolder,
   type FolderFileEntry,
@@ -540,24 +546,41 @@ export function DrawingsView({
                         <div className="flex flex-wrap items-center gap-2 mt-1">
                           <button
                             type="button"
-                            onClick={() => setPreviewDrawing(d)}
+                            onClick={async () => {
+                              const res = await openSavedFileInNewTab(workspaceId, d.fileUrl || '');
+                              if (res.status === 'fallback_modal') {
+                                setPreviewDrawing(d);
+                              }
+                            }}
                             className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
                           >
+                            <ExternalLink className="w-3 h-3" />
+                            <span>{isPdfPathOrUrl(d.fileUrl) ? 'فتح PDF' : 'فتح الملف'}</span>
+                          </button>
+                          <span className="text-slate-300">·</span>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewDrawing(d)}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900 cursor-pointer"
+                          >
                             <Eye className="w-3 h-3" />
-                            <span>فتح / معاينة</span>
+                            <span>معاينة</span>
                           </button>
                           <span className="text-slate-300">·</span>
                           <button
                             type="button"
                             onClick={async () => {
-                              const ok = await copyTextToClipboard(d.fileUrl || '');
-                              if (ok) onNotify('تم نسخ مسار ملف الرسم');
+                              const ok = await copyTextToClipboard(formatStoredFileLabel(d.fileUrl));
+                              if (ok) onNotify('تم نسخ اسم/مسار ملف الرسم');
                             }}
                             className="inline-flex items-center gap-1 text-[11px] text-slate-600 hover:text-slate-900 cursor-pointer"
                           >
                             <Copy className="w-3 h-3" />
                             <span>نسخ المسار</span>
                           </button>
+                          <span className="text-[11px] font-mono text-slate-400 truncate max-w-[180px]" dir="ltr">
+                            {formatStoredFileLabel(d.fileUrl)}
+                          </span>
                         </div>
                       )}
                     </td>
@@ -905,11 +928,16 @@ export function DrawingsView({
                     ref={singleFileInputRef}
                     type="file"
                     className="hidden"
-                    onChange={(e) => {
+                    onChange={async (e) => {
                       const picked = e.target.files?.[0];
                       if (!picked) return;
-                      registerSessionFiles(workspaceId, [picked]);
-                      setFileUrl(picked.name);
+                      const saved = await saveLocalFile(workspaceId, picked);
+                      setFileUrl(saved.ref);
+                      onNotify(
+                        saved.persisted
+                          ? `تم حفظ الملف (${saved.fileName}) محلياً على هذا الجهاز`
+                          : `تم إرفاق الملف (${saved.fileName}) لهذه الجلسة فقط`
+                      );
                       e.target.value = '';
                     }}
                   />
@@ -922,6 +950,11 @@ export function DrawingsView({
                   placeholder="DWG-101.pdf  أو  \\Server\Drawings\...  أو  https://..."
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-blue-600"
                 />
+                {isLocalFileRef(fileUrl) && (
+                  <p className="text-[11px] text-emerald-700">
+                    محفوظ محلياً على هذا الجهاز: <span className="font-mono font-semibold" dir="ltr">{formatStoredFileLabel(fileUrl)}</span>
+                  </p>
+                )}
                 {folderFiles.length > 0 && (
                   <select
                     value=""

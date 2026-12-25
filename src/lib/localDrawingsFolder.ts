@@ -3,7 +3,9 @@
 
 const DB_NAME = 'erp_drawings_folder_db';
 const STORE_NAME = 'handles';
-const DB_VERSION = 1;
+const FILES_STORE_NAME = 'files';
+const DB_VERSION = 2;
+const LOCAL_FILE_PREFIX = 'local://';
 
 export interface LinkedFolderState {
   workspaceId: string;
@@ -23,8 +25,8 @@ export interface FolderFileEntry {
 
 export type ResolvedDrawingTarget =
   | { kind: 'url'; url: string; fileName: string; isPdf: boolean; isImage: boolean; ext: string }
-  | { kind: 'file'; file: File; path: string; fileName: string; isPdf: boolean; isImage: boolean; ext: string }
-  | { kind: 'path'; path: string; fileName: string; isPdf: boolean; isImage: boolean; ext: string; reason: 'no_folder' | 'needs_permission' | 'not_found' }
+  | { kind: 'file'; file: File; path: string; fileName: string; isPdf: boolean; isImage: boolean; ext: string; source: 'local_saved' | 'folder' | 'session' }
+  | { kind: 'path'; path: string; fileName: string; isPdf: boolean; isImage: boolean; ext: string; reason: 'no_folder' | 'needs_permission' | 'not_found' | 'not_found_local' }
   | { kind: 'empty' };
 
 type Listener = () => void;
@@ -34,6 +36,16 @@ interface StoredHandleRecord {
   folderName: string;
   handle: FileSystemDirectoryHandle;
   linkedAt: string;
+}
+
+interface StoredLocalFileRecord {
+  id: string;
+  workspaceId: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  blob: Blob;
+  savedAt: string;
 }
 
 // Module-level session store for webkitdirectory / single-file fallback (works inside cross-origin iframes)
@@ -105,6 +117,48 @@ export function isImageExt(ext: string): boolean {
   return ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp'].includes(ext);
 }
 
+export function isLocalFileRef(raw?: string | null): boolean {
+  return Boolean(raw && raw.trim().startsWith(LOCAL_FILE_PREFIX));
+}
+
+export function parseLocalFileRef(raw: string): { id: string; fileName: string } | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed.startsWith(LOCAL_FILE_PREFIX)) return null;
+  const rest = trimmed.slice(LOCAL_FILE_PREFIX.length);
+  const slashIdx = rest.indexOf('/');
+  if (slashIdx <= 0) {
+    return { id: rest, fileName: rest };
+  }
+  const id = rest.slice(0, slashIdx).trim();
+  const fileName = rest.slice(slashIdx + 1).trim() || id;
+  return { id, fileName };
+}
+
+export function formatStoredFileLabel(raw?: string | null): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  const parsed = parseLocalFileRef(trimmed);
+  if (parsed) {
+    return parsed.fileName;
+  }
+  return trimmed;
+}
+
+export function isPdfPathOrUrl(raw?: string | null): boolean {
+  if (!raw) return false;
+  return isPdfExt(getExtension(formatStoredFileLabel(raw)));
+}
+
+export function openUrlInNewTab(url: string): void {
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
 function normalizePathSlashes(input: string): string {
   return input.trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '');
 }
@@ -121,10 +175,132 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'workspaceId' });
       }
+      if (!db.objectStoreNames.contains(FILES_STORE_NAME)) {
+        const fs = db.createObjectStore(FILES_STORE_NAME, { keyPath: 'id' });
+        fs.createIndex('workspaceId', 'workspaceId', { unique: false });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error('IndexedDB open failed'));
   });
+}
+
+async function getStoredLocalFileById(id: string): Promise<StoredLocalFileRecord | null> {
+  try {
+    const db = await openDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(FILES_STORE_NAME, 'readonly');
+      const req = tx.objectStore(FILES_STORE_NAME).get(id);
+      req.onsuccess = () => resolve((req.result as StoredLocalFileRecord) || null);
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function findStoredLocalFileByName(
+  workspaceId: string,
+  fileName: string
+): Promise<StoredLocalFileRecord | null> {
+  try {
+    const targetLower = fileName.trim().toLowerCase();
+    if (!targetLower) return null;
+    const db = await openDb();
+    return await new Promise((resolve) => {
+      const tx = db.transaction(FILES_STORE_NAME, 'readonly');
+      const idx = tx.objectStore(FILES_STORE_NAME).index('workspaceId');
+      const req = idx.getAll(workspaceId);
+      req.onsuccess = () => {
+        const all = (req.result as StoredLocalFileRecord[]) || [];
+        const matches = all.filter((r) => r.fileName.toLowerCase() === targetLower);
+        if (matches.length === 0) {
+          resolve(null);
+          return;
+        }
+        matches.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+        resolve(matches[0]);
+      };
+      req.onerror = () => resolve(null);
+    });
+  } catch {
+    return null;
+  }
+}
+
+function recordToFile(rec: StoredLocalFileRecord): File {
+  const ext = getExtension(rec.fileName);
+  const mime =
+    rec.mimeType ||
+    (isPdfExt(ext)
+      ? 'application/pdf'
+      : ext === 'png'
+      ? 'image/png'
+      : ext === 'jpg' || ext === 'jpeg'
+      ? 'image/jpeg'
+      : ext === 'webp'
+      ? 'image/webp'
+      : 'application/octet-stream');
+  return new File([rec.blob], rec.fileName, { type: mime });
+}
+
+export async function saveLocalFile(
+  workspaceId: string,
+  file: File
+): Promise<{
+  ref: string;
+  fileName: string;
+  size: number;
+  isPdf: boolean;
+  isImage: boolean;
+  ext: string;
+  persisted: boolean;
+}> {
+  const ext = getExtension(file.name);
+  const safeName = file.name
+    .trim()
+    .replace(/[\\/#?%]+/g, '_')
+    .slice(0, 180) || `file.${ext || 'bin'}`;
+  const id = `f_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+  const ref = `${LOCAL_FILE_PREFIX}${id}/${safeName}`;
+  const mimeType =
+    file.type || (isPdfExt(ext) ? 'application/pdf' : '');
+
+  // Always register in session map for instant opening even if IndexedDB is restricted
+  registerSessionFiles(workspaceId, [file]);
+
+  let persisted = false;
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(FILES_STORE_NAME, 'readwrite');
+      const req = tx.objectStore(FILES_STORE_NAME).put({
+        id,
+        workspaceId,
+        fileName: file.name,
+        mimeType,
+        size: file.size,
+        blob: file,
+        savedAt: new Date().toISOString(),
+      } satisfies StoredLocalFileRecord);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error || new Error('Failed to save file locally'));
+    });
+    persisted = true;
+  } catch {
+    persisted = false;
+  }
+
+  notifyListeners();
+  return {
+    ref: persisted ? ref : file.name,
+    fileName: file.name,
+    size: file.size,
+    isPdf: isPdfExt(ext),
+    isImage: isImageExt(ext),
+    ext,
+    persisted,
+  };
 }
 
 async function getStoredHandleRecord(workspaceId: string): Promise<StoredHandleRecord | null> {
@@ -458,70 +634,139 @@ export async function resolveDrawingFile(workspaceId: string, rawPathOrUrl: stri
   const raw = (rawPathOrUrl || '').trim();
   if (!raw) return { kind: 'empty' };
 
-  const ext = getExtension(raw);
-  const fileName = getFileName(raw);
+  const localParsed = parseLocalFileRef(raw);
+  const displayName = localParsed ? localParsed.fileName : getFileName(raw);
+  const ext = getExtension(displayName);
   const isPdf = isPdfExt(ext);
   const isImage = isImageExt(ext);
 
   if (isSafeHttpUrl(raw)) {
-    return { kind: 'url', url: raw, fileName, isPdf, isImage, ext };
+    return { kind: 'url', url: raw, fileName: displayName, isPdf, isImage, ext };
   }
 
-  // 1. Check session in-memory map (fallback / picked file)
+  // 1. Check persisted IndexedDB local files store first (survives page reloads on the same device)
+  if (localParsed) {
+    const byId = await getStoredLocalFileById(localParsed.id);
+    if (byId) {
+      const file = recordToFile(byId);
+      const mExt = getExtension(file.name);
+      return {
+        kind: 'file',
+        file,
+        path: byId.fileName,
+        fileName: file.name,
+        isPdf: isPdfExt(mExt),
+        isImage: isImageExt(mExt),
+        ext: mExt,
+        source: 'local_saved',
+      };
+    }
+  }
+
+  const bySavedName = await findStoredLocalFileByName(workspaceId, displayName);
+  if (bySavedName) {
+    const file = recordToFile(bySavedName);
+    const mExt = getExtension(file.name);
+    return {
+      kind: 'file',
+      file,
+      path: bySavedName.fileName,
+      fileName: file.name,
+      isPdf: isPdfExt(mExt),
+      isImage: isImageExt(mExt),
+      ext: mExt,
+      source: 'local_saved',
+    };
+  }
+
+  // 2. Check session in-memory map (fallback / picked file)
   const session = sessionFolderByWorkspace.get(workspaceId);
   if (session) {
-    const norm = normalizePathSlashes(raw).toLowerCase();
-    const baseLower = fileName.toLowerCase();
+    const norm = normalizePathSlashes(localParsed ? localParsed.fileName : raw).toLowerCase();
+    const baseLower = displayName.toLowerCase();
     const matched = session.byPath.get(norm) || session.byNameLower.get(baseLower);
     if (matched) {
       const mExt = getExtension(matched.name);
       return {
         kind: 'file',
         file: matched,
-        path: raw,
+        path: displayName,
         fileName: matched.name,
         isPdf: isPdfExt(mExt),
         isImage: isImageExt(mExt),
         ext: mExt,
+        source: 'session',
       };
     }
   }
 
-  // 2. Check persisted IndexedDB FileSystemDirectoryHandle
+  // 3. Check persisted IndexedDB FileSystemDirectoryHandle
   const record = await getStoredHandleRecord(workspaceId);
   if (record) {
     const perm = await queryHandleReadPermission(record.handle);
     if (perm !== 'granted') {
       const granted = await verifyHandlePermission(record.handle);
       if (!granted) {
-        return { kind: 'path', path: raw, fileName, isPdf, isImage, ext, reason: 'needs_permission' };
+        return { kind: 'path', path: displayName, fileName: displayName, isPdf, isImage, ext, reason: 'needs_permission' };
       }
     }
-    const matched = await findFileInDirectoryHandle(record.handle, raw);
+    const matched = await findFileInDirectoryHandle(record.handle, localParsed ? localParsed.fileName : raw);
     if (matched) {
       const mExt = getExtension(matched.name);
       return {
         kind: 'file',
         file: matched,
-        path: raw,
+        path: displayName,
         fileName: matched.name,
         isPdf: isPdfExt(mExt),
         isImage: isImageExt(mExt),
         ext: mExt,
+        source: 'folder',
       };
     }
-    return { kind: 'path', path: raw, fileName, isPdf, isImage, ext, reason: 'not_found' };
+    return {
+      kind: 'path',
+      path: localParsed ? localParsed.fileName : raw,
+      fileName: displayName,
+      isPdf,
+      isImage,
+      ext,
+      reason: localParsed ? 'not_found_local' : 'not_found',
+    };
   }
 
   return {
     kind: 'path',
-    path: raw,
-    fileName,
+    path: localParsed ? localParsed.fileName : raw,
+    fileName: displayName,
     isPdf,
     isImage,
     ext,
-    reason: session ? 'not_found' : 'no_folder',
+    reason: localParsed ? 'not_found_local' : session ? 'not_found' : 'no_folder',
   };
+}
+
+export async function openSavedFileInNewTab(
+  workspaceId: string,
+  rawPathOrUrl: string
+): Promise<{ status: 'opened' | 'fallback_modal'; reason?: string }> {
+  const res = await resolveDrawingFile(workspaceId, rawPathOrUrl);
+  if (res.kind === 'url') {
+    openUrlInNewTab(res.url);
+    return { status: 'opened' };
+  }
+  if (res.kind === 'file' && (res.isPdf || res.isImage)) {
+    const mime = res.isPdf
+      ? 'application/pdf'
+      : res.file.type || 'image/*';
+    const typedBlob = res.file.type ? res.file : new Blob([res.file], { type: mime });
+    const url = URL.createObjectURL(typedBlob);
+    openUrlInNewTab(url);
+    // Give the new tab plenty of time to load before revoking the object URL
+    window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
+    return { status: 'opened' };
+  }
+  return { status: 'fallback_modal', reason: res.kind };
 }
 
 export async function copyTextToClipboard(text: string): Promise<boolean> {

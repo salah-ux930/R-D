@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ClipboardCheck,
+  ExternalLink,
   History,
   Pencil,
   Plus,
   Printer,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -25,6 +27,14 @@ import {
   deleteInspectionReport,
   fetchInspectionRevisions,
 } from '../lib/erpService';
+import {
+  formatStoredFileLabel,
+  isLocalFileRef,
+  isPdfPathOrUrl,
+  openSavedFileInNewTab,
+  saveLocalFile,
+} from '../lib/localDrawingsFolder';
+import { DrawingFilePreviewModal } from './DrawingFilePreviewModal';
 import { InspectionPrintModal } from './InspectionPrintModal';
 
 interface InspectionsViewProps {
@@ -59,8 +69,10 @@ export function InspectionsView({
   const [revisingReport, setRevisingReport] = useState<InspectionReport | null>(null);
   const [historyReport, setHistoryReport] = useState<InspectionReport | null>(null);
   const [printReport, setPrintReport] = useState<InspectionReport | null>(null);
+  const [previewAttachment, setPreviewAttachment] = useState<InspectionReport | null>(null);
   const [revisions, setRevisions] = useState<InspectionRevision[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
 
   const [salesOrderId, setSalesOrderId] = useState('');
   const [reportNumber, setReportNumber] = useState('');
@@ -344,6 +356,25 @@ export function InspectionsView({
                     </td>
                     <td className="py-3 px-4 text-center">
                       <div className="inline-flex items-center gap-1">
+                        {rep.attachmentUrl && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await openSavedFileInNewTab(workspaceId, rep.attachmentUrl || '');
+                              if (res.status === 'fallback_modal') {
+                                setPreviewAttachment(rep);
+                              }
+                            }}
+                            className="p-1.5 text-blue-700 hover:bg-blue-50 rounded cursor-pointer"
+                            title={
+                              isPdfPathOrUrl(rep.attachmentUrl)
+                                ? `فتح PDF (${formatStoredFileLabel(rep.attachmentUrl)}) في تاب جديدة`
+                                : `فتح المرفق (${formatStoredFileLabel(rep.attachmentUrl)})`
+                            }
+                          >
+                            <ExternalLink className="w-4 h-4" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setPrintReport(rep)}
@@ -478,14 +509,49 @@ export function InspectionsView({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">رابط مرفق الفحص (اختياري)</label>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="block text-xs font-medium text-slate-700">
+                      مرفق أو مسار ملف الفحص (اختياري)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => attachmentInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline cursor-pointer"
+                    >
+                      <Upload className="w-3 h-3" />
+                      <span>اختيار ملف من الجهاز</span>
+                    </button>
+                    <input
+                      ref={attachmentInputRef}
+                      type="file"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const picked = e.target.files?.[0];
+                        if (!picked) return;
+                        const saved = await saveLocalFile(workspaceId, picked);
+                        setAttachmentUrl(saved.ref);
+                        onNotify(
+                          saved.persisted
+                            ? `تم حفظ مرفق الفحص (${saved.fileName}) محلياً على هذا الجهاز`
+                            : `تم إرفاق الملف (${saved.fileName}) لهذه الجلسة فقط`
+                        );
+                        e.target.value = '';
+                      }}
+                    />
+                  </div>
                   <input
-                    type="url"
+                    type="text"
+                    dir="ltr"
                     value={attachmentUrl}
                     onChange={(e) => setAttachmentUrl(e.target.value)}
-                    placeholder="https://..."
+                    placeholder="report.pdf  أو  \\Server\...  أو  https://..."
                     className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-blue-600"
                   />
+                  {isLocalFileRef(attachmentUrl) && (
+                    <p className="text-[11px] text-emerald-700 mt-1">
+                      محفوظ محلياً على هذا الجهاز: <span className="font-mono font-semibold" dir="ltr">{formatStoredFileLabel(attachmentUrl)}</span>
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -691,6 +757,17 @@ export function InspectionsView({
           canManagePrintSettings={canManagePrintSettings}
           onClose={() => setPrintReport(null)}
           onNotify={onNotify}
+        />
+      )}
+
+      {previewAttachment?.attachmentUrl && (
+        <DrawingFilePreviewModal
+          isOpen={true}
+          onClose={() => setPreviewAttachment(null)}
+          workspaceId={workspaceId}
+          title={`مرفق محضر الفحص ${previewAttachment.reportNumber}`}
+          code={previewAttachment.reportNumber}
+          fileUrl={previewAttachment.attachmentUrl}
         />
       )}
     </div>

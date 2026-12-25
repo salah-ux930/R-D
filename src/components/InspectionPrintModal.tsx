@@ -13,7 +13,7 @@ import {
   PrintSettingsModal,
   PrintStamp,
   PrintWatermark,
-  resolvePrintSettings,
+  resolveDocPrintSettings,
 } from './PrintBrandChrome';
 
 interface InspectionPrintModalProps {
@@ -38,11 +38,12 @@ export function InspectionPrintModal({
   onClose,
   onNotify,
 }: InspectionPrintModalProps) {
-  const brand = resolvePrintSettings(workspace?.printSettings);
-  const [paperMode, setPaperMode] = useState<PrintPaperMode>(brand.defaultPaperMode ?? 'colored');
-  const [topMm, setTopMm] = useState<number>(brand.preprintedTopMm ?? 38);
-  const [bottomMm, setBottomMm] = useState<number>(brand.preprintedBottomMm ?? 35);
-  const [includeStamp, setIncludeStamp] = useState(true);
+  const insCfg = resolveDocPrintSettings(workspace?.printSettings, 'inspection');
+  const brand = insCfg.brand;
+  const [paperMode, setPaperMode] = useState<PrintPaperMode>(insCfg.paperMode);
+  const [topMm, setTopMm] = useState<number>(insCfg.topMm);
+  const [bottomMm, setBottomMm] = useState<number>(insCfg.bottomMm);
+  const [includeStamp, setIncludeStamp] = useState(insCfg.showStamp);
   const [showBrandSettings, setShowBrandSettings] = useState(false);
 
   const isColored = paperMode === 'colored';
@@ -124,8 +125,11 @@ export function InspectionPrintModal({
         </div>
 
         <div className="print-pages-stack p-5 flex flex-col items-center gap-6 bg-slate-200/70">
-          <section className="print-page relative w-full max-w-[210mm] min-h-[296mm] bg-white border border-slate-300 flex flex-col justify-between shadow-sm overflow-hidden">
-            <PrintWatermark paperMode={paperMode} />
+          <section
+            style={insCfg.pageStyle}
+            className="print-page relative w-full max-w-[210mm] min-h-[296mm] bg-white border border-slate-300 flex flex-col justify-between shadow-sm overflow-hidden"
+          >
+            <PrintWatermark paperMode={paperMode} settings={brand} />
             <PrintHeader settings={brand} paperMode={paperMode} topMm={topMm} />
 
             <div className="relative z-10 flex-1 px-7 py-3 space-y-4">
@@ -139,11 +143,12 @@ export function InspectionPrintModal({
               >
                 <div>
                   <h1
-                    className={`text-[18px] font-extrabold ${
+                    style={insCfg.headingStyle}
+                    className={`font-extrabold ${
                       isColored ? 'text-[#2d3194]' : 'text-slate-900'
                     }`}
                   >
-                    محضر فحص واختبار واستلام فني
+                    {insCfg.title}
                   </h1>
                   <p className="text-[10.5px] font-mono text-slate-600 uppercase tracking-wide mt-0.5">
                     QUALITY INSPECTION &amp; ACCEPTANCE REPORT
@@ -154,13 +159,17 @@ export function InspectionPrintModal({
                     <strong>Report No:</strong> {report.reportNumber}
                   </div>
                   <div>
-                    <strong>Revision:</strong> V{report.currentVersion} · <strong>Form:</strong> ME-QC-401
+                    <strong>Revision:</strong> V{report.currentVersion} · <strong>Form:</strong>{' '}
+                    {insCfg.formCode}
                   </div>
                 </div>
               </div>
 
               {/* Reference Metadata Grid */}
-              <table className="w-full border-collapse border border-slate-800 text-[12px]">
+              <table
+                style={insCfg.tableStyle}
+                className="w-full border-collapse border border-slate-800"
+              >
                 <tbody>
                   <tr>
                     <td
@@ -238,7 +247,10 @@ export function InspectionPrintModal({
               </table>
 
               {/* Checklist Table */}
-              <table className="w-full border-collapse border-2 border-slate-900 text-[11.5px]">
+              <table
+                style={insCfg.tableStyle}
+                className="w-full border-collapse border-2 border-slate-900"
+              >
                 <thead>
                   <tr
                     className={`font-bold ${
@@ -335,7 +347,13 @@ export function InspectionPrintModal({
                 </div>
                 <div className="border border-slate-400 p-2 min-h-[88px] flex flex-col items-center justify-center text-center">
                   {includeStamp ? (
-                    <PrintStamp settings={brand} paperMode={paperMode} compact />
+                    <PrintStamp
+                      settings={brand}
+                      paperMode={paperMode}
+                      widthPx={insCfg.stampWidthPx}
+                      opacity={insCfg.stampOpacity}
+                      compact
+                    />
                   ) : (
                     <span className="text-[11px] font-bold text-slate-500">ختم الشركة والتوقيع</span>
                   )}
@@ -353,9 +371,11 @@ export function InspectionPrintModal({
           workspaceId={workspace.id}
           currentSettings={workspace.printSettings}
           onSaved={(saved) => {
-            setPaperMode(saved.defaultPaperMode ?? 'colored');
-            setTopMm(saved.preprintedTopMm ?? 38);
-            setBottomMm(saved.preprintedBottomMm ?? 35);
+            const nextIns = resolveDocPrintSettings(saved, 'inspection');
+            setPaperMode(nextIns.paperMode);
+            setTopMm(nextIns.topMm);
+            setBottomMm(nextIns.bottomMm);
+            setIncludeStamp(nextIns.showStamp);
             onNotify('تم تحديث بيانات الترويسة وإعدادات الورق');
           }}
           onClose={() => setShowBrandSettings(false)}

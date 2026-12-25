@@ -22,6 +22,7 @@ const SECTION_TITLES: Record<NavSection, string> = {
   inspections: 'محاضر الفحص والجودة',
   activity: 'سجل النشاط والتدقيق ومتابعة العمليات',
   users: 'إدارة المستخدمين والصلاحيات',
+  settings: 'إعدادات الطباعة والمظهر',
 };
 
 export function TopBar({

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   copyTextToClipboard,
+  formatStoredFileLabel,
   reauthorizeStoredFolder,
   resolveDrawingFile,
   ResolvedDrawingTarget,
@@ -45,7 +46,11 @@ export const DrawingFilePreviewModal: React.FC<DrawingFilePreviewModalProps> = (
     const res = await resolveDrawingFile(workspaceId, fileUrl);
     setResolved(res);
     if (res.kind === 'file') {
-      const nextUrl = URL.createObjectURL(res.file);
+      const mime = res.isPdf
+        ? 'application/pdf'
+        : res.file.type || undefined;
+      const typed = mime && !res.file.type ? new Blob([res.file], { type: mime }) : res.file;
+      const nextUrl = URL.createObjectURL(typed);
       setBlobUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return nextUrl;
@@ -73,8 +78,10 @@ export const DrawingFilePreviewModal: React.FC<DrawingFilePreviewModalProps> = (
 
   if (!isOpen) return null;
 
+  const displayFileLabel = formatStoredFileLabel(fileUrl);
+
   const handleCopy = async () => {
-    const ok = await copyTextToClipboard(fileUrl);
+    const ok = await copyTextToClipboard(displayFileLabel || fileUrl);
     if (ok) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
@@ -107,16 +114,38 @@ export const DrawingFilePreviewModal: React.FC<DrawingFilePreviewModalProps> = (
               <span>{code}</span>
               <span>·</span>
               <span className="truncate max-w-md" dir="ltr">
-                {fileUrl}
+                {displayFileLabel}
               </span>
             </div>
             <h3 className="text-sm font-bold text-slate-900 truncate mt-0.5">{title}</h3>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            {resolved.kind === 'file' && blobUrl && (resolved.isPdf || resolved.isImage) && (
+              <a
+                href={blobUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 rounded hover:bg-blue-800 whitespace-nowrap shrink-0"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                {resolved.isPdf ? 'فتح PDF في تاب جديدة' : 'فتح في تاب جديدة'}
+              </a>
+            )}
+            {resolved.kind === 'url' && (
+              <a
+                href={resolved.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-blue-700 rounded hover:bg-blue-800 whitespace-nowrap shrink-0"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                {resolved.isPdf ? 'فتح PDF في تاب جديدة' : 'فتح في تاب جديدة'}
+              </a>
+            )}
             <button
               type="button"
               onClick={handleCopy}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
               {copied ? 'تم نسخ المسار' : 'نسخ المسار'}
@@ -125,10 +154,10 @@ export const DrawingFilePreviewModal: React.FC<DrawingFilePreviewModalProps> = (
               <button
                 type="button"
                 onClick={handleDownloadBlob}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded hover:bg-slate-800 whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
-                تحميل الملف
+                تحميل
               </button>
             )}
             <button
@@ -235,19 +264,23 @@ export const DrawingFilePreviewModal: React.FC<DrawingFilePreviewModalProps> = (
               <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto" />
               <div className="space-y-1">
                 <p className="text-sm font-bold text-slate-900">
-                  {resolved.reason === 'no_folder'
+                  {resolved.reason === 'not_found_local'
+                    ? 'هذا الملف محفوظ محلياً على جهاز/متصفح آخر'
+                    : resolved.reason === 'no_folder'
                     ? 'لم يتم ربط مجلد الرسومات المحلي بعد'
                     : resolved.reason === 'needs_permission'
-                      ? 'المتصفح يتطلب تأكيد صلاحية قراءة المجلد'
-                      : 'تعذر العثور على الملف داخل المجلد المرتبط'}
+                    ? 'المتصفح يتطلب تأكيد صلاحية قراءة المجلد'
+                    : 'تعذر العثور على الملف داخل المجلد المرتبط'}
                 </p>
                 <p className="text-xs text-slate-600 font-mono break-all" dir="ltr">
                   {resolved.path}
                 </p>
                 <p className="text-xs text-slate-500">
-                  {resolved.reason === 'no_folder'
-                    ? 'اربط مجلد الرسومات المحلي أو مجلد الشبكة المشترك لفتح ملفات PDF والصور مباشرة بنقرة واحدة، أو انسخ المسار لفتحه من مستعرض الملفات.'
-                    : 'تأكد من وجود ملف بنفس الاسم داخل المجلد المرتبط، أو انسخ المسار الكامل لفتحه على جهازك.'}
+                  {resolved.reason === 'not_found_local'
+                    ? 'لأسباب أمنية لا تشارك المتصفحات الملفات المحفوظة على قرص جهاز آخر تلقائياً. أعد اختيار الملف من هذا الجهاز لحفظه هنا أو استخدم رابط Google Drive / HTTPS لمشاركته بين جميع الأجهزة.'
+                    : resolved.reason === 'no_folder'
+                    ? 'اربط مجلد الرسومات المحلي أو اختر الملف مباشرة من الجهاز لحفظه في المتصفح وفتح PDF في تاب جديدة، أو انسخ المسار لفتحه من مستعرض الملفات.'
+                    : 'تأكد من وجود ملف بنفس الاسم داخل المجلد المرتبط، أو أعد إرفاقه من جهازك، أو انسخ المسار لفتحه.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-center gap-2 pt-1">

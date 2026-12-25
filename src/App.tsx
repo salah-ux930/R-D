@@ -49,6 +49,7 @@ import { DrawingsView } from './components/DrawingsView';
 import { InspectionsView } from './components/InspectionsView';
 import { ActivityLogView } from './components/ActivityLogView';
 import { UsersPermissionsView } from './components/UsersPermissionsView';
+import { SettingsView } from './components/SettingsView';
 import { StagesManagerModal } from './components/StagesManagerModal';
 
 function AppShell() {
@@ -653,6 +654,14 @@ function AppShell() {
               members={members}
               invites={invites}
               onRefreshInvites={refreshInvites}
+              onNotify={notify}
+            />
+          )}
+
+          {activeSection === 'settings' && (
+            <SettingsView
+              workspace={workspace}
+              canManageSettings={canManageUsers}
               onNotify={notify}
             />
           )}
