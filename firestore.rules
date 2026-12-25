@@ -86,43 +86,45 @@ service cloud.firestore {
 
     function isWorkspaceMember(workspaceId) {
       return isSignedIn() && isEmailVerified() && (
-        isAdmin() ||
+        (memberExists(workspaceId) && memberData(workspaceId).get('active', false) == true) ||
         isWorkspaceOwner(workspaceId) ||
-        (memberExists(workspaceId) && memberData(workspaceId).active == true)
+        isAdmin()
       );
     }
 
     function hasMemberPerm(m, perm) {
-      return m.active == true && (
-        m.role == 'admin' ||
-        ('permissions' in m && m.permissions is map && perm in m.permissions && m.permissions[perm] == true)
-      );
+      return m is map &&
+        m.get('active', false) == true && (
+          m.get('role', '') == 'admin' ||
+          (m.get('permissions', {}) is map && m.get('permissions', {}).get(perm, false) == true)
+        );
     }
 
     function hasMemberAnyPerm3(m, p1, p2, p3) {
-      return m.active == true && (
-        m.role == 'admin' ||
-        ('permissions' in m && m.permissions is map && (
-          (p1 in m.permissions && m.permissions[p1] == true) ||
-          (p2 in m.permissions && m.permissions[p2] == true) ||
-          (p3 in m.permissions && m.permissions[p3] == true)
-        ))
-      );
+      return m is map &&
+        m.get('active', false) == true && (
+          m.get('role', '') == 'admin' ||
+          (m.get('permissions', {}) is map && (
+            m.get('permissions', {}).get(p1, false) == true ||
+            m.get('permissions', {}).get(p2, false) == true ||
+            m.get('permissions', {}).get(p3, false) == true
+          ))
+        );
     }
 
     function hasPerm(workspaceId, perm) {
       return isSignedIn() && isEmailVerified() && (
-        isAdmin() ||
+        (memberExists(workspaceId) && hasMemberPerm(memberData(workspaceId), perm)) ||
         isWorkspaceOwner(workspaceId) ||
-        (memberExists(workspaceId) && hasMemberPerm(memberData(workspaceId), perm))
+        isAdmin()
       );
     }
 
     function hasAnyPerm3(workspaceId, p1, p2, p3) {
       return isSignedIn() && isEmailVerified() && (
-        isAdmin() ||
+        (memberExists(workspaceId) && hasMemberAnyPerm3(memberData(workspaceId), p1, p2, p3)) ||
         isWorkspaceOwner(workspaceId) ||
-        (memberExists(workspaceId) && hasMemberAnyPerm3(memberData(workspaceId), p1, p2, p3))
+        isAdmin()
       );
     }
 

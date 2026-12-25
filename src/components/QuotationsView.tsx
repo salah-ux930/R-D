@@ -157,6 +157,7 @@ export function QuotationsView({
   const [notes, setNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [conversionError, setConversionError] = useState<string | null>(null);
 
   // Unique creators for filter dropdown
   const creatorsMap = new Map<string, { uid: string; name: string; email: string }>();
@@ -539,11 +540,23 @@ export function QuotationsView({
   };
 
   const handleConvertToOrder = async (q: Quotation) => {
+    setConversionError(null);
+    if (q.convertedOrderId) {
+      onOpenOrder(q.convertedOrderId);
+      return;
+    }
     const cust = customers.find((c) => c.id === q.customerId);
     const sortedStages = [...stages].sort((a, b) => a.order - b.order);
     const approvedStage =
       sortedStages.find((s) => s.id === 'stage_approved') || sortedStages[0];
-    if (!cust || !approvedStage) return;
+    if (!cust) {
+      setConversionError('تعذر تحويل العرض: بيانات العميل المرتبط غير موجودة حالياً.');
+      return;
+    }
+    if (!approvedStage) {
+      setConversionError('تعذر تحويل العرض: لا توجد مراحل سير عمل مفعّلة في النظام.');
+      return;
+    }
 
     const carriedDrawingsCount = drawings.filter(
       (d) => d.quotationId === q.id && !d.salesOrderId
@@ -574,6 +587,45 @@ export function QuotationsView({
       );
       setDetailQuotationId(null);
       onOpenOrder(orderId);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر تحويل عرض السعر إلى أمر بيع';
+      if (msg.includes('Missing or insufficient permissions') || msg.includes('permission-denied')) {
+        let diag = '';
+        let stepLabel = 'إنشاء أمر البيع';
+        try {
+          const parsed = JSON.parse(msg) as {
+            error?: string;
+            operationType?: string;
+            path?: string | null;
+            authInfo?: { email?: string | null; userId?: string | null };
+          };
+          const op = parsed.operationType || 'write';
+          const p = parsed.path || '';
+          if (p.includes('/quotations/')) {
+            stepLabel = 'تحديث حالة عرض السعر إلى محوّل';
+          } else if (p.includes('/revisions/')) {
+            stepLabel = 'إنشاء سجل الإصدار الأول لأمر البيع';
+          } else if (p.includes('/drawings/')) {
+            stepLabel = 'نقل الرسومات الهندسية';
+          } else if (p.includes('/customers/')) {
+            stepLabel = 'تحديث رصيد العميل';
+          }
+          const who = parsed.authInfo?.email || parsed.authInfo?.userId || '';
+          const diagIdx = parsed.error ? parsed.error.indexOf('||DIAG:') : -1;
+          const extra =
+            diagIdx >= 0 && parsed.error ? ` | فحص: ${parsed.error.slice(diagIdx + 7)}` : '';
+          diag = p
+            ? ` [العملية: ${op} | المسار: ${p}${who ? ` | الحساب: ${who}` : ''}${extra}]`
+            : '';
+        } catch {
+          // Ignore non-JSON errors
+        }
+        setConversionError(
+          `تعذر إتمام التحويل عند خطوة «${stepLabel}» بسبب رفض الصلاحيات أو عدم تطابق بيانات أحد الحقول في قاعدة البيانات.${diag}`
+        );
+      } else {
+        setConversionError(`تعذر تحويل عرض السعر: ${msg}`);
+      }
     } finally {
       setSaving(false);
     }
@@ -671,6 +723,20 @@ export function QuotationsView({
           )}
         </div>
       </div>
+
+      {conversionError && (
+        <div className="bg-rose-50 border border-rose-200 rounded-xl px-4 py-3 flex items-start justify-between gap-3 text-xs text-rose-800">
+          <p className="leading-relaxed break-all">{conversionError}</p>
+          <button
+            type="button"
+            onClick={() => setConversionError(null)}
+            className="text-rose-600 hover:text-rose-800 cursor-pointer shrink-0"
+            title="إغلاق"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* Quotations Table */}
       <div className="bg-white border border-slate-200 rounded-xl overflow-x-auto">
@@ -841,7 +907,8 @@ export function QuotationsView({
                           <button
                             type="button"
                             onClick={() => handleConvertToOrder(q)}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-50 border border-emerald-200 rounded cursor-pointer whitespace-nowrap"
+                            disabled={saving}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-50 border border-emerald-200 rounded cursor-pointer whitespace-nowrap disabled:opacity-50"
                             title="تحويل إلى أمر بيع"
                           >
                             <ArrowLeftRight className="w-3 h-3" />
@@ -1518,6 +1585,19 @@ export function QuotationsView({
               </div>
 
               <div className="p-6 overflow-y-auto space-y-4">
+                {conversionError && (
+                  <div className="bg-rose-50 border border-rose-200 rounded-lg px-4 py-3 flex items-start justify-between gap-3 text-xs text-rose-800">
+                    <p className="leading-relaxed break-all">{conversionError}</p>
+                    <button
+                      type="button"
+                      onClick={() => setConversionError(null)}
+                      className="text-rose-600 hover:text-rose-800 cursor-pointer shrink-0"
+                      title="إغلاق"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
                 <div className="border border-slate-200 rounded-lg overflow-x-auto">
                   <table className="w-full text-right text-xs">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
